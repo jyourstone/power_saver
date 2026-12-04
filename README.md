@@ -28,6 +28,7 @@
 - **Always-expensive threshold** — Safety cutoff to never activate above a certain price
 - **Price similarity threshold** — Groups slots with nearly identical prices for more natural scheduling
 - **Minimum consecutive hours** — Prevents short on/off cycles by requiring a minimum run duration
+- **Minimum off time** — Prevents short off periods between runs (Lowest Price)
 - **Excluded hours** — Block a time range from ever being activated (e.g., avoid grid fee peak hours)
 - **Multiple instances** — Add one per appliance (water heater, floor heating, pool pump, etc.)
 - **Currency-aware** — Price threshold fields follow your Nord Pool sensor's currency (SEK, NOK, DKK, EUR, ...)
@@ -80,6 +81,7 @@ The setup flow guides you through all settings in three steps:
 | **Period start time** | Lowest Price | Start of the optimization period |
 | **Period end time** | Lowest Price | End of the optimization period. Set both to the same value for 24-hour periods starting at that time (00:00 = calendar day). Supports cross-midnight periods (e.g., 22:00 to 06:00) |
 | **Minimum consecutive active hours** | Lowest Price | Minimum consecutive hours per active block. Prevents short on/off cycling (empty = disabled) |
+| **Minimum off time** | Lowest Price | Shortest allowed off period between two active blocks. Shorter gaps are switched on instead, which adds runtime beyond the configured hours: a lot if active slots are scattered, so combine it with minimum consecutive active hours (empty = disabled) |
 | **Minimum hours on** | Minimum Runtime | Total hours the device must run within each rolling window. Runtime is spread across the cheapest available slots (e.g., 4 hours to heat a water tank) |
 | **Rolling window** | Minimum Runtime | Size of the rolling time window in hours. The device must run for at least the minimum hours within this window (e.g., 28 hours = at least 4 hours on every 28 hours) |
 | **Minimum consecutive active hours** | Minimum Runtime | Minimum consecutive hours per active block. Prevents short on/off cycling (empty = individual 15-min slots allowed) |
@@ -115,6 +117,7 @@ How it works:
 3. Within each period, the cheapest slots are activated up to the minimum hours quota
 4. Thresholds (always-cheap, always-expensive, similarity) are applied per period
 5. If minimum consecutive hours is set, short blocks are moved to wherever they cost least (extending a block or forming a new one), keeping the total hours unchanged
+6. If minimum off time is set, any shorter off gap between two active blocks is switched on, joining the blocks, also across period boundaries such as midnight. Gaps containing excluded slots, slots outside every period, or slots that may never be activated (always-expensive, or always-cheap in most-expensive mode) are left alone
 
 ### Minimum Runtime
 

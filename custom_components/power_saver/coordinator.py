@@ -30,6 +30,7 @@ from .const import (
     CONF_EXCLUDE_UNTIL,
     CONF_ROLLING_WINDOW,
     CONF_MIN_CONSECUTIVE_HOURS,
+    CONF_MIN_OFF_HOURS,
     CONF_HOURS_PER_PERIOD,
     CONF_MIN_HOURS_ON,
     CONF_NORDPOOL_SENSOR,
@@ -365,6 +366,7 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         CONF_ALWAYS_EXPENSIVE,
         CONF_PRICE_SIMILARITY_PCT,
         CONF_MIN_CONSECUTIVE_HOURS,
+        CONF_MIN_OFF_HOURS,
         CONF_SELECTION_MODE,
         CONF_EXCLUDE_FROM,
         CONF_EXCLUDE_UNTIL,
@@ -490,6 +492,7 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         always_expensive = options.get(CONF_ALWAYS_EXPENSIVE)
         price_similarity_pct = options.get(CONF_PRICE_SIMILARITY_PCT)
         min_consecutive_hours = options.get(CONF_MIN_CONSECUTIVE_HOURS)
+        min_off_hours = options.get(CONF_MIN_OFF_HOURS)
         selection_mode = options.get(CONF_SELECTION_MODE, DEFAULT_SELECTION_MODE)
         exclude_from = options.get(CONF_EXCLUDE_FROM)
         exclude_until = options.get(CONF_EXCLUDE_UNTIL)
@@ -580,6 +583,7 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
                 period_from=period_from,
                 period_to=period_to,
                 min_consecutive_hours=min_consecutive_hours,
+                min_off_hours=min_off_hours,
                 # Max Off Time specific
                 max_hours_off=max_hours_off,
                 last_on_time=self._last_on_time,

@@ -2722,3 +2722,143 @@ class TestMinimumRuntimeDeadlineWindowing:
             f"Should not activate expensive day 1 evening slots, "
             f"got {len(day1_evening_active)}"
         )
+
+
+class TestMinOffHours:
+    """Minimum off time: short standby gaps between active blocks are filled."""
+
+    @staticmethod
+    def _sched(statuses, prices=None):
+        """Build a minimal schedule from a status string, e.g. 'AASSA'."""
+        names = {"A": "active", "S": "standby", "X": "excluded"}
+        prices = prices or [0.1] * len(statuses)
+        return [
+            {"price": p, "time": f"2026-02-06T{i // 4:02d}:{(i % 4) * 15:02d}:00+01:00",
+             "status": names[c]}
+            for i, (c, p) in enumerate(zip(statuses, prices))
+        ]
+
+    @staticmethod
+    def _str(sched):
+        inv = {"active": "A", "standby": "S", "excluded": "X"}
+        return "".join(inv[s["status"]] for s in sched)
+
+    def test_short_gap_is_filled(self):
+        s = self._sched("AAAASAAAA")
+        scheduler._fill_short_gaps(s, 1)  # 1 h = 4 slots
+        assert self._str(s) == "AAAAAAAAA"
+
+    def test_gap_at_minimum_length_is_kept(self):
+        s = self._sched("AAAASSSSAAAA")
+        scheduler._fill_short_gaps(s, 1)
+        assert self._str(s) == "AAAASSSSAAAA"
+
+    def test_gap_one_slot_short_of_minimum_is_filled(self):
+        s = self._sched("AAAASSSAAAA")
+        scheduler._fill_short_gaps(s, 1)
+        assert self._str(s) == "AAAAAAAAAAA"
+
+    def test_leading_and_trailing_standby_untouched(self):
+        s = self._sched("SSAAAASS")
+        scheduler._fill_short_gaps(s, 1)
+        assert self._str(s) == "SSAAAASS"
+
+    def test_gap_with_excluded_slot_is_kept(self):
+        s = self._sched("AAAASXAAAA")
+        scheduler._fill_short_gaps(s, 1)
+        assert self._str(s) == "AAAASXAAAA"
+
+    def test_gap_with_always_expensive_slot_is_kept(self):
+        s = self._sched("AAAASAAAA", prices=[0.1] * 4 + [0.9] + [0.1] * 4)
+        scheduler._fill_short_gaps(s, 1, always_expensive=0.5)
+        assert self._str(s) == "AAAASAAAA"
+
+    def test_multiple_gaps_all_filled(self):
+        s = self._sched("AASAASSAAS" + "AA")
+        scheduler._fill_short_gaps(s, 1)
+        assert self._str(s) == "AAAAAAAAAAAA"
+
+    def test_never_deactivates_a_slot(self):
+        s = self._sched("AASAASSSSSSAAS")
+        before = [x["status"] == "active" for x in s]
+        scheduler._fill_short_gaps(s, 1)
+        assert self._str(s) == "AAAAASSSSSSAAS"
+        assert all(a <= (x["status"] == "active") for a, x in zip(before, s))
+
+    def test_gap_outside_fillable_is_kept(self):
+        s = self._sched("AASAA")
+        scheduler._fill_short_gaps(s, 1, fillable={0, 1, 3, 4})
+        assert self._str(s) == "AASAA"
+
+    def test_disabled_values_change_nothing(self):
+        for value in (0, 0.25):  # 0 = off, 0.25 = 1 slot = no gap can be shorter
+            s = self._sched("AASAA")
+            scheduler._fill_short_gaps(s, value)
+            assert self._str(s) == "AASAA"
+
+    def test_build_lowest_price_removes_short_off_gaps(self):
+        """Hourly price spikes that leave 1 h gaps are bridged with min_off 2 h."""
+        now = datetime(2026, 2, 6, 12, 0, tzinfo=TZ)
+        today = []
+        for h in range(24):
+            # cheap most hours, slightly pricier every 3rd hour
+            today += make_nordpool_hour(h, 0.20 if h % 3 else 0.25)
+        without = build_lowest_price_schedule(today, [], 16, now, min_consecutive_hours=1)
+        with_off = build_lowest_price_schedule(
+            today, [], 16, now, min_consecutive_hours=1, min_off_hours=2
+        )
+
+        def off_gaps(sch):
+            gaps, run = [], 0
+            seen_active = False
+            for s in sch:
+                if s["status"] == "active":
+                    if seen_active and run:
+                        gaps.append(run)
+                    run, seen_active = 0, True
+                else:
+                    run += 1
+            return gaps
+
+        assert any(g < 8 for g in off_gaps(without)), "fixture must contain a short gap"
+        assert all(g >= 8 for g in off_gaps(with_off))
+        # nothing that was active before is switched off
+        assert all(
+            (a["status"] == "active") <= (b["status"] == "active")
+            for a, b in zip(without, with_off)
+        )
+
+    def test_gap_across_period_boundary_is_filled(self):
+        """A short gap at midnight joins today's and tomorrow's blocks."""
+        now = datetime(2026, 2, 6, 12, 0, tzinfo=TZ)
+        today = []
+        for h in range(24):
+            today += make_nordpool_hour(h, 0.10 if h >= 22 else 0.50)
+        # Tomorrow: 00:00 slightly pricier, then 2 h cheap from 00:15
+        tomorrow = [make_nordpool_slot(0, 0.30, day_offset=1)]
+        tomorrow += [make_nordpool_slot(0, 0.10, day_offset=1, quarter=q) for q in (1, 2, 3)]
+        tomorrow += make_nordpool_hour(1, 0.10, day_offset=1)
+        tomorrow += [make_nordpool_slot(2, 0.10, day_offset=1)]
+        tomorrow += [make_nordpool_slot(2, 0.50, day_offset=1, quarter=q) for q in (1, 2, 3)]
+        for h in range(3, 24):
+            tomorrow += make_nordpool_hour(h, 0.50, day_offset=1)
+
+        def midnight(sch):
+            return next(s["status"] for s in sch if s["time"].startswith("2026-02-07T00:00"))
+
+        assert midnight(build_lowest_price_schedule(today, tomorrow, 2, now)) == "standby"
+        sch = build_schedule(today, tomorrow, 2, now, min_off_hours=1)
+        assert midnight(sch) == "active"
+
+    def test_slots_outside_every_period_are_not_filled(self):
+        """00:00-02:00 is outside the 02:00->00:00 period, so it stays off."""
+        now = datetime(2026, 2, 6, 12, 0, tzinfo=TZ)
+        days = [[], []]
+        for d in (0, 1):
+            for h in range(24):
+                days[d] += make_nordpool_hour(h, 0.10 if h in (2, 3, 22, 23) else 0.50, day_offset=d)
+        sch = build_lowest_price_schedule(
+            days[0], days[1], 4, now, period_from="02:00", period_to="00:00", min_off_hours=2.25,
+        )
+        night = [s["status"] for s in sch if s["time"].startswith(("2026-02-07T00", "2026-02-07T01"))]
+        assert night == ["standby"] * 8

@@ -54,7 +54,7 @@ custom_components/power_saver/
 ### Key Components
 
 - **scheduler.py** — Pure functions, no HA imports. Two strategies: `build_lowest_price_schedule()` (per-period optimization) and `build_minimum_runtime_schedule()` (rolling-window slot selection). `build_schedule()` is a thin dispatcher. Testable in isolation.
-- **coordinator.py** — `PowerSaverCoordinator` extends `DataUpdateCoordinator` with `update_interval=None`: refreshes are event-driven (listens for Nord Pool sensor/coordinator updates) with a clock-aligned fallback shortly after each quarter-hour boundary. Computes the schedule once and locks it (recomputes only when new prices arrive, settings change, an override changes, or schedule expires). Controls target entities on state changes, then verifies they reached the target state and re-sends (backoff `CONTROL_RETRY_DELAYS`, then a warning) to entities that never got there or were reverted by their integration; changes by a user or automation after reaching the target are left alone. Persists `locked_schedule`, `last_on_time`, and service overrides via `Store` (STORAGE_VERSION = 2).
+- **coordinator.py** — `PowerSaverCoordinator` extends `DataUpdateCoordinator` with `update_interval=None`: refreshes are event-driven (listens for Nord Pool sensor/coordinator updates) with a clock-aligned fallback shortly after each quarter-hour boundary. Computes the schedule once and locks it (recomputes only when new prices arrive, settings change, an override changes, or schedule expires). Controls target entities on state changes, then verifies they reached the target state and re-sends (backoff `CONTROL_RETRY_DELAYS`, then a warning) to entities that never got there or were reverted by their integration; changes by a user or automation after reaching the target are left alone. Persists `last_on_time` and service overrides via `Store` (STORAGE_VERSION = 2); the locked schedule is not persisted and is recomputed on startup.
 - **nordpool_adapter.py** — Auto-detects HACS (`raw_today` attribute) vs native HA Nord Pool. Normalizes both to `[{start, end, value}]` format.
 - **config_flow.py** — Strategy-aware setup: step 1 (sensor + name + strategy) → step 2 (strategy-specific required settings). Options flow: step 1 (strategy + sensor) → step 2 (strategy settings) → step 3 (advanced: mode, thresholds, exclusion, entities). ConfigEntry VERSION = 3.
 - **switch.py** — `ForceOnSwitch` / `ForceOffSwitch` override switches (mutually exclusive) that bypass the schedule.
@@ -62,7 +62,7 @@ custom_components/power_saver/
 
 ### Scheduling Strategies
 
-**Lowest Price**: Activate cheapest N hours within fixed time periods. Supports 24-hour periods anchored at period_from when period_from == period_to (00:00 = calendar days, the default) or custom periods (e.g., 22:00→06:00). Per-period independent quota. Optional min_consecutive_hours constraint.
+**Lowest Price**: Activate cheapest N hours within fixed time periods. Supports 24-hour periods anchored at period_from when period_from == period_to (00:00 = calendar days, the default) or custom periods (e.g., 22:00→06:00). Per-period independent quota. Optional min_consecutive_hours constraint. Optional `min_off_hours` fills shorter standby gaps between active blocks (post-pass over the whole schedule, may exceed the quota).
 
 **Minimum Runtime**: Ensure device runs at least `min_hours_on` within each `rolling_window` of hours. UI exposes `rolling_window` (total window size); coordinator derives `max_hours_off = rolling_window - min_hours_on` for the scheduler. Selects cheapest individual 15-minute slots (scattered) unless `min_consecutive_hours` is set. Tracks `last_on_time` persistently. On first run (no history), schedules within a full `max_hours_off` window.
 
@@ -116,7 +116,7 @@ RC tags (`-rc.N`) are published as prereleases and skip the version bump to main
 
 **Immutable (ConfigEntry.data):** `CONF_NORDPOOL_SENSOR`, `CONF_NORDPOOL_TYPE`, `CONF_NAME`
 
-**Mutable (ConfigEntry.options):** `CONF_STRATEGY`, `CONF_SELECTION_MODE`, `CONF_HOURS_PER_PERIOD` (LP), `CONF_MIN_HOURS_ON` (MR), `CONF_ALWAYS_CHEAP`, `CONF_ALWAYS_EXPENSIVE`, `CONF_PRICE_SIMILARITY_PCT`, `CONF_EXCLUDE_FROM`, `CONF_EXCLUDE_UNTIL`, `CONF_CONTROLLED_ENTITIES`, `CONF_PERIOD_FROM`, `CONF_PERIOD_TO`, `CONF_MIN_CONSECUTIVE_HOURS` (LP/MR), `CONF_ROLLING_WINDOW` (MR)
+**Mutable (ConfigEntry.options):** `CONF_STRATEGY`, `CONF_SELECTION_MODE`, `CONF_HOURS_PER_PERIOD` (LP), `CONF_MIN_HOURS_ON` (MR), `CONF_ALWAYS_CHEAP`, `CONF_ALWAYS_EXPENSIVE`, `CONF_PRICE_SIMILARITY_PCT`, `CONF_EXCLUDE_FROM`, `CONF_EXCLUDE_UNTIL`, `CONF_CONTROLLED_ENTITIES`, `CONF_PERIOD_FROM`, `CONF_PERIOD_TO`, `CONF_MIN_CONSECUTIVE_HOURS` (LP/MR), `CONF_MIN_OFF_HOURS` (LP), `CONF_ROLLING_WINDOW` (MR)
 
 ## Common Tasks
 

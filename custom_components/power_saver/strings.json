@@ -22,13 +22,15 @@
           "hours_per_period": "Hours to activate per period",
           "period_from": "Period start time",
           "period_to": "Period end time",
-          "min_consecutive_hours": "Minimum consecutive active hours (optional)"
+          "min_consecutive_hours": "Minimum consecutive active hours (optional)",
+          "min_off_hours": "Minimum off time (optional)"
         },
         "data_description": {
           "hours_per_period": "Number of cheapest hours to activate within each period.",
           "period_from": "Start of the optimization period.",
           "period_to": "End of the optimization period. Supports cross-midnight periods (e.g., 22:00 to 06:00).",
-          "min_consecutive_hours": "Minimum consecutive hours per active block. Prevents short on/off cycling. Leave empty to disable."
+          "min_consecutive_hours": "Minimum consecutive hours per active block. Prevents short on/off cycling. Leave empty to disable.",
+          "min_off_hours": "Minimum hours the device stays off between two active blocks. Shorter gaps are switched on instead, which adds runtime: a lot if active slots are scattered, so combine it with minimum consecutive active hours. Leave empty to disable."
         }
       },
       "minimum_runtime": {
@@ -98,13 +100,15 @@
           "hours_per_period": "Hours to activate per period",
           "period_from": "Period start time",
           "period_to": "Period end time",
-          "min_consecutive_hours": "Minimum consecutive active hours (optional)"
+          "min_consecutive_hours": "Minimum consecutive active hours (optional)",
+          "min_off_hours": "Minimum off time (optional)"
         },
         "data_description": {
           "hours_per_period": "Number of cheapest hours to activate within each period.",
           "period_from": "Start of the optimization period. When equal to period end, each period is 24 hours starting at this time (00:00 = calendar day).",
           "period_to": "End of the optimization period. Supports cross-midnight periods (e.g., 22:00 to 06:00).",
-          "min_consecutive_hours": "Minimum consecutive hours per active block. Prevents short on/off cycling. Leave empty to disable."
+          "min_consecutive_hours": "Minimum consecutive hours per active block. Prevents short on/off cycling. Leave empty to disable.",
+          "min_off_hours": "Minimum hours the device stays off between two active blocks. Shorter gaps are switched on instead, which adds runtime: a lot if active slots are scattered, so combine it with minimum consecutive active hours. Leave empty to disable."
         }
       },
       "minimum_runtime": {
