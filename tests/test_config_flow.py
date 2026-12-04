@@ -22,6 +22,7 @@ from custom_components.power_saver.const import (
     CONF_HOURS_PER_PERIOD,
     CONF_ROLLING_WINDOW,
     CONF_MIN_CONSECUTIVE_HOURS,
+    CONF_MIN_OFF_HOURS,
     CONF_MIN_HOURS_ON,
     CONF_NAME,
     CONF_NORDPOOL_SENSOR,
@@ -189,6 +190,7 @@ async def test_full_config_flow_lowest_price(hass: HomeAssistant, setup_hacs_nor
             CONF_HOURS_PER_PERIOD: 4.0,
             CONF_PERIOD_FROM: "00:00:00",
             CONF_PERIOD_TO: "00:00:00",
+            CONF_MIN_OFF_HOURS: 1.0,
         },
     )
 
@@ -217,6 +219,7 @@ async def test_full_config_flow_lowest_price(hass: HomeAssistant, setup_hacs_nor
     assert result["options"][CONF_PERIOD_FROM] == "00:00:00"
     assert result["options"][CONF_PERIOD_TO] == "00:00:00"
     assert result["options"][CONF_ALWAYS_CHEAP] == 0.05
+    assert result["options"][CONF_MIN_OFF_HOURS] == 1.0
 
 
 async def test_full_config_flow_minimum_runtime(hass: HomeAssistant, setup_hacs_nordpool):
@@ -630,3 +633,34 @@ async def test_options_flow_switch_strategy(hass: HomeAssistant, setup_hacs_nord
     assert config_entry.options[CONF_ROLLING_WINDOW] == 26.0
     assert config_entry.options[CONF_MIN_HOURS_ON] == 2.0
     assert config_entry.options[CONF_SELECTION_MODE] == SELECTION_MODE_MOST_EXPENSIVE
+
+
+async def test_options_flow_min_off_hours_saved(hass: HomeAssistant, setup_hacs_nordpool):
+    """The Lowest Price options step accepts and stores min_off_hours."""
+    config_entry = _make_config_entry(hass)
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_NORDPOOL_SENSOR: NORDPOOL_ENTITY, CONF_STRATEGY: STRATEGY_LOWEST_PRICE},
+    )
+    assert result["step_id"] == "lowest_price"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_HOURS_PER_PERIOD: 16.0,
+            CONF_PERIOD_FROM: "00:00:00",
+            CONF_PERIOD_TO: "00:00:00",
+            CONF_MIN_CONSECUTIVE_HOURS: 1.0,
+            CONF_MIN_OFF_HOURS: 1.0,
+        },
+    )
+    assert result["step_id"] == "common_options"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_SELECTION_MODE: SELECTION_MODE_CHEAPEST}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options[CONF_MIN_OFF_HOURS] == 1.0
+    assert config_entry.options[CONF_MIN_CONSECUTIVE_HOURS] == 1.0

@@ -1216,3 +1216,35 @@ class TestControlEntitiesVerification:
         assert coordinator._unsub_control_verify is None
         coordinator.hass.services.async_call.assert_not_awaited()
         mock_call_later.assert_not_called()
+
+
+async def test_min_off_hours_option_reaches_scheduler(now, today_prices):
+    """The Lowest Price min_off_hours option is passed to the scheduler and
+    is part of the options fingerprint, so changing it recomputes."""
+    from custom_components.power_saver import scheduler as ps_scheduler
+    from custom_components.power_saver.coordinator import PowerSaverCoordinator
+
+    entry = MagicMock()
+    entry.entry_id = "test_min_off"
+    entry.data = {"nordpool_sensor": "sensor.nordpool", "nordpool_type": "hacs"}
+    entry.options = {"strategy": "lowest_price", "hours_per_period": 2.0, "min_off_hours": 1.5}
+    with patch("custom_components.power_saver.coordinator.Store"):
+        coord = PowerSaverCoordinator(MagicMock(), entry)
+    coord._state_loaded = True
+    coord._control_entities = AsyncMock()
+    coord._async_save_state = AsyncMock()
+
+    with patch(
+        "custom_components.power_saver.coordinator.async_get_prices",
+        AsyncMock(return_value=(today_prices, [])),
+    ), patch(
+        "custom_components.power_saver.coordinator.dt_util.now", return_value=now,
+    ), patch.object(
+        ps_scheduler, "build_schedule", wraps=ps_scheduler.build_schedule,
+    ) as spy:
+        await coord._async_update_data()
+
+    assert spy.call_args.kwargs["min_off_hours"] == 1.5
+    fingerprint = coord._compute_options_fingerprint()
+    entry.options = {**entry.options, "min_off_hours": 2.0}
+    assert coord._compute_options_fingerprint() != fingerprint

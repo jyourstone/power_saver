@@ -614,6 +614,58 @@ def _enforce_min_consecutive(
     return schedule
 
 
+def _fill_short_gaps(
+    schedule: list[dict],
+    min_off_hours: float,
+    *,
+    fillable: set[int] | None = None,
+    inverted: bool = False,
+    always_cheap: float | None = None,
+    always_expensive: float | None = None,
+) -> None:
+    """Remove standby gaps shorter than ``min_off_hours`` between active blocks.
+
+    A gap is a run of non-active slots with an active slot on both sides.
+    It is filled (activated) only if every slot in it is plain standby, is
+    in ``fillable`` and may be activated at its price, so excluded slots,
+    slots outside every period and slots at or above always_expensive
+    (below always_cheap when inverted) are never touched.
+    Gaps at the very start or end of the schedule are left alone, because
+    nothing on the other side is known.
+
+    Filling a gap joins two active blocks, so it never creates a short
+    active block. It can raise the number of active slots above the
+    requested hours; that is the price of not switching off briefly.
+
+    Args:
+        schedule: Time-sorted schedule (modified in-place).
+        min_off_hours: Minimum hours the device must stay off once switched off.
+        fillable: Indices that may be activated. None = all.
+        inverted: If True, use inverted selection logic.
+        always_cheap: Price threshold used in inverted mode.
+        always_expensive: Price threshold used in normal mode.
+    """
+    min_off_slots = int(min_off_hours * 4)
+    blocks = _find_active_blocks(schedule)
+    filled = 0
+    for (start, length), (next_start, _) in zip(blocks, blocks[1:]):
+        gap = range(start + length, next_start)
+        if len(gap) < min_off_slots and all(
+            (fillable is None or i in fillable)
+            and schedule[i].get("status") == "standby"
+            and _can_activate(schedule[i].get("price", 0), inverted, always_cheap, always_expensive)
+            for i in gap
+        ):
+            for i in gap:
+                schedule[i]["status"] = "active"
+            filled += 1
+
+    if filled:
+        _LOGGER.info(
+            "Filled %d short standby gap(s) shorter than %.2f hours", filled, min_off_hours
+        )
+
+
 # ---------------------------------------------------------------------------
 # Strategy: Lowest Price
 # ---------------------------------------------------------------------------
@@ -633,6 +685,7 @@ def build_lowest_price_schedule(
     selection_mode: str = "cheapest",
     exclude_from: str | None = None,
     exclude_until: str | None = None,
+    min_off_hours: float | None = None,
 ) -> list[dict]:
     """Build a schedule using the Lowest Price strategy.
 
@@ -655,6 +708,8 @@ def build_lowest_price_schedule(
         selection_mode: "cheapest" or "most_expensive".
         exclude_from: Excluded time range start ("HH:MM:SS"). None = disabled.
         exclude_until: Excluded time range end ("HH:MM:SS"). None = disabled.
+        min_off_hours: Minimum hours the device stays off once switched off;
+            shorter standby gaps between active blocks are filled. None = disabled.
 
     Returns:
         List of schedule dicts: [{"price": float, "time": str, "status": str}, ...]
@@ -722,6 +777,19 @@ def build_lowest_price_schedule(
             )
             for local_i, global_i in enumerate(period_indices):
                 schedule[global_i] = sub[local_i]
+
+    # Fill short standby gaps (minimum off time) across the whole schedule,
+    # not per period: a short gap at a period boundary (e.g. midnight) is
+    # still a short off period for the device. Slots outside every period
+    # are never run, so they are never filled either.
+    if min_off_hours is not None and min_off_hours > 0:
+        periods = _partition_into_periods(schedule, period_from, period_to, now)
+        _fill_short_gaps(
+            schedule, min_off_hours,
+            fillable={i for period in periods for i in period},
+            inverted=inverted, always_cheap=always_cheap,
+            always_expensive=always_expensive,
+        )
 
     # Log statistics
     active_count = sum(1 for s in schedule if s.get("status") == "active")
@@ -995,6 +1063,7 @@ def build_schedule(
     period_from: str = "00:00",
     period_to: str = "00:00",
     min_consecutive_hours: float | None = None,
+    min_off_hours: float | None = None,
     # Max Off Time specific
     max_hours_off: float | None = None,
     last_on_time: datetime | None = None,
@@ -1018,6 +1087,7 @@ def build_schedule(
         period_from: (Lowest Price) Period start time. Default "00:00".
         period_to: (Lowest Price) Period end time. Default "00:00".
         min_consecutive_hours: Min consecutive hours per block. None = disabled.
+        min_off_hours: (Lowest Price) Min hours to stay off; shorter gaps are filled. None = disabled.
         max_hours_off: (Minimum Runtime) Max hours the device can stay off.
         last_on_time: (Minimum Runtime) When device was last active.
         always_cheap: Always activate at or below this price. None = disabled.
@@ -1059,6 +1129,7 @@ def build_schedule(
         selection_mode=selection_mode,
         exclude_from=exclude_from,
         exclude_until=exclude_until,
+        min_off_hours=min_off_hours,
     )
 
 

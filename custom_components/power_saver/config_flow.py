@@ -43,6 +43,7 @@ from .const import (
     CONF_HOURS_PER_PERIOD,
     CONF_ROLLING_WINDOW,
     CONF_MIN_CONSECUTIVE_HOURS,
+    CONF_MIN_OFF_HOURS,
     CONF_MIN_HOURS_ON,
     CONF_NAME,
     CONF_NORDPOOL_SENSOR,
@@ -235,6 +236,12 @@ class PowerSaverConfigFlow(ConfigFlow, domain=DOMAIN):
                         unit_of_measurement="hours",
                     )
                 ),
+                vol.Optional(CONF_MIN_OFF_HOURS): NumberSelector(
+                    NumberSelectorConfig(
+                        min=0.5, max=24, step=0.25, mode=NumberSelectorMode.BOX,
+                        unit_of_measurement="hours",
+                    )
+                ),
             }
         )
 
@@ -315,6 +322,8 @@ class PowerSaverConfigFlow(ConfigFlow, domain=DOMAIN):
                     options[CONF_MIN_CONSECUTIVE_HOURS] = self._user_input[
                         CONF_MIN_CONSECUTIVE_HOURS
                     ]
+                if self._user_input.get(CONF_MIN_OFF_HOURS) is not None:
+                    options[CONF_MIN_OFF_HOURS] = self._user_input[CONF_MIN_OFF_HOURS]
             else:
                 options[CONF_ROLLING_WINDOW] = self._user_input[CONF_ROLLING_WINDOW]
                 options[CONF_MIN_HOURS_ON] = self._user_input[CONF_MIN_HOURS_ON]
@@ -516,6 +525,12 @@ class PowerSaverOptionsFlow(OptionsFlowWithReload):
                 _optional_number(CONF_MIN_CONSECUTIVE_HOURS, defaults): NumberSelector(
                     NumberSelectorConfig(
                         min=0.25, max=24, step=0.25, mode=NumberSelectorMode.BOX,
+                        unit_of_measurement="hours",
+                    )
+                ),
+                _optional_number(CONF_MIN_OFF_HOURS, defaults): NumberSelector(
+                    NumberSelectorConfig(
+                        min=0.5, max=24, step=0.25, mode=NumberSelectorMode.BOX,
                         unit_of_measurement="hours",
                     )
                 ),
