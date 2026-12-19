@@ -9,7 +9,13 @@ import json
 import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    CoreState,
+    Event,
+    HomeAssistant,
+    callback,
+)
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
@@ -211,9 +217,7 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
     async def async_restart_rolling_window(self) -> None:
         """Start the Minimum Runtime rolling window over from now.
 
-        Off time before this moment no longer counts. Kept apart from
-        last_on_time so the Last Active sensor still shows when the device
-        really was active.
+        last_on_time is left alone, so the Last Active sensor stays correct.
         """
         strategy = self.config_entry.options.get(CONF_STRATEGY, DEFAULT_STRATEGY)
         if strategy != STRATEGY_MINIMUM_RUNTIME:
@@ -544,6 +548,15 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
                     self._locked_schedule, now, strategy, period_from, period_to, []
                 )
 
+        # While Home Assistant is starting, the sensor may just not have its
+        # prices yet (template sensors get theirs last). That isn't an emergency:
+        # setup is retried once Home Assistant has started.
+        if not raw_today and self.hass.state in (
+            CoreState.not_running,
+            CoreState.starting,
+        ):
+            raise UpdateFailed("No prices yet, waiting for Home Assistant to start")
+
         # Emergency mode: no price data at all
         if not raw_today and not raw_tomorrow:
             _LOGGER.error(
@@ -842,8 +855,7 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
                 _LOGGER.debug("No previous state found in storage")
                 return
             # The schedule is always recomputed on startup using current prices.
-            # Only last_on_time and the window restart are restored (needed
-            # by Minimum Runtime).
+            # Only last_on_time is restored (needed by Minimum Runtime).
             last_on_iso = data.get("last_on_time")
             if last_on_iso:
                 try:
@@ -853,12 +865,9 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
                     )
                 except (ValueError, TypeError):
                     self._last_on_time = None
-            restart_iso = data.get("window_restart_time")
-            if restart_iso:
-                try:
-                    self._window_restart_time = datetime.fromisoformat(restart_iso)
-                except (ValueError, TypeError):
-                    self._window_restart_time = None
+            self._window_restart_time = dt_util.parse_datetime(
+                data.get("window_restart_time") or ""
+            )
             hours_override = data.get("hours_override")
             if hours_override is not None:
                 if isinstance(hours_override, (int, float)) and 0 <= hours_override <= 24:

@@ -20,6 +20,7 @@ from custom_components.power_saver.nordpool_adapter import (
     _async_fetch_native_date,
     _convert_native_response,
     _get_native_coordinator_prices,
+    async_get_prices,
     derive_price_unit,
     find_all_nordpool_sensors,
 )
@@ -245,6 +246,18 @@ def auto_enable_custom_integrations(enable_custom_integrations):
     yield
 
 
+async def test_hacs_entries_without_price_are_skipped(hass: HomeAssistant):
+    """Entries without a price yet can't be sorted or scheduled."""
+    slot = {"start": "2026-02-06T00:00:00+01:00", "value": 0.3}
+    hass.states.async_set(
+        "sensor.price",
+        "0.3",
+        {"raw_today": [slot, {**slot, "value": None}], "raw_tomorrow": [{**slot, "value": None}]},
+    )
+
+    assert await async_get_prices(hass, "sensor.price", NORDPOOL_TYPE_HACS) == ([slot], [])
+
+
 class TestFindAllNordpoolSensors:
     """Tests for finding all available Nordpool sensors."""
 
@@ -427,6 +440,8 @@ class TestFindAllNordpoolSensors:
             "not a price list",
             [],
             [{"hour": "2026-02-06T00:00:00+02:00", "price": 0.3}],
+            [{"start": "2026-02-06T00:00:00+02:00", "value": "0.3"}],
+            [{"start": "2026-02-06T00:00:00", "value": 0.3}],
         ],
     )
     async def test_incompatible_raw_today_is_ignored(

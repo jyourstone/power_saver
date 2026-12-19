@@ -102,13 +102,17 @@ def _get_friendly_name(hass: HomeAssistant, entity_id: str) -> str:
 
 
 def _has_nordpool_format(prices: Any) -> bool:
-    """Whether a raw_today value is a list of {"start", "value", ...} entries."""
-    return (
-        isinstance(prices, list)
-        and bool(prices)
-        and isinstance(prices[0], dict)
-        and {"start", "value"} <= prices[0].keys()
-    )
+    """Whether a raw_today value is a list of {"start", "value", ...} entries.
+
+    start needs a UTC offset, or it would be read in the system's time zone.
+    """
+    try:
+        start, value = prices[0]["start"], prices[0]["value"]
+        if not isinstance(start, datetime):
+            start = datetime.fromisoformat(start)
+    except (IndexError, KeyError, TypeError, ValueError):
+        return False
+    return start.tzinfo is not None and isinstance(value, (int, float))
 
 
 def find_all_nordpool_sensors(
@@ -126,11 +130,9 @@ def find_all_nordpool_sensors(
     found: list[tuple[str, str, str]] = []
     seen_entity_ids: set[str] = set()
 
-    # Check for HACS Nord Pool and compatible sensors (e.g. a template sensor
-    # that adds taxes and fees). Sensors from other platforms must have price
-    # entries in the Nord Pool format, since other integrations use the same
-    # attribute name with different keys. Iterates states, not the registry:
-    # template sensors without a unique_id aren't registered.
+    # Check for HACS Nord Pool, and sensors from other platforms with prices in
+    # the same format (e.g. a template sensor that adds taxes and fees). Goes
+    # by state, since template sensors without a unique_id aren't registered.
     for state in hass.states.async_all("sensor"):
         raw_today = state.attributes.get("raw_today")
         if raw_today is None:
@@ -218,9 +220,15 @@ def _get_hacs_prices(
     if state is None:
         return [], []
 
-    raw_today = state.attributes.get("raw_today") or []
-    raw_tomorrow = state.attributes.get("raw_tomorrow") or []
-    return raw_today, raw_tomorrow
+    def _read(key: str) -> list[dict]:
+        # Entries can lack a price, e.g. before tomorrow's are published
+        return [
+            slot
+            for slot in state.attributes.get(key) or []
+            if slot.get("value") is not None
+        ]
+
+    return _read("raw_today"), _read("raw_tomorrow")
 
 
 async def _async_get_native_prices(

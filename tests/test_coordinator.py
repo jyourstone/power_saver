@@ -1331,3 +1331,34 @@ class TestRestartRollingWindow:
         coord = make_coord({"strategy": "lowest_price"})
         with pytest.raises(ServiceValidationError, match="Minimum Runtime"):
             await coord.async_restart_rolling_window()
+
+
+async def test_no_emergency_while_home_assistant_is_starting(now):
+    """A template sensor gets its prices last, so missing prices during startup
+    must not turn the appliance on. Once started, emergency mode applies."""
+    from homeassistant.core import CoreState
+    from homeassistant.helpers.update_coordinator import UpdateFailed
+
+    from custom_components.power_saver.coordinator import PowerSaverCoordinator
+
+    entry = MagicMock()
+    entry.entry_id = "test_starting"
+    entry.data = {"nordpool_sensor": "sensor.price", "nordpool_type": "hacs"}
+    entry.options = {"strategy": "lowest_price", "hours_per_period": 2.0}
+    hass = MagicMock()
+    with patch("custom_components.power_saver.coordinator.Store"):
+        coord = PowerSaverCoordinator(hass, entry)
+    coord._state_loaded = True
+    coord._control_entities = AsyncMock()
+
+    with patch(
+        "custom_components.power_saver.coordinator.async_get_prices",
+        AsyncMock(return_value=([], [])),
+    ), patch("custom_components.power_saver.coordinator.dt_util.now", return_value=now):
+        hass.state = CoreState.starting
+        with pytest.raises(UpdateFailed):
+            await coord._async_update_data()
+        coord._control_entities.assert_not_awaited()
+
+        hass.state = CoreState.running
+        assert (await coord._async_update_data()).emergency_mode is True

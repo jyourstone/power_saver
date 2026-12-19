@@ -420,6 +420,7 @@ class PowerSaverOptionsFlow(OptionsFlowWithReload):
         """Initialize the options flow."""
         super().__init__(*args, **kwargs)
         self._options: dict[str, Any] = {}
+        self._new_data: dict[str, Any] | None = None
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -445,14 +446,7 @@ class PowerSaverOptionsFlow(OptionsFlowWithReload):
                     new_data = dict(self.config_entry.data)
                     new_data[CONF_NORDPOOL_SENSOR] = new_sensor
                     new_data[CONF_NORDPOOL_TYPE] = new_type
-                    self.hass.config_entries.async_update_entry(
-                        self.config_entry, data=new_data
-                    )
-                    # The sensor is read at setup, and Home Assistant only
-                    # reloads by itself when the options change, not the data.
-                    self.hass.config_entries.async_schedule_reload(
-                        self.config_entry.entry_id
-                    )
+                    self._new_data = new_data
 
             if not errors:
                 self._options = dict(user_input)
@@ -604,10 +598,21 @@ class PowerSaverOptionsFlow(OptionsFlowWithReload):
 
         if user_input is not None:
             self._options.update(user_input)
+            if self._new_data is not None:
+                # Home Assistant only reloads when the options change, but the
+                # sensor is in the data and read at setup. Saving both here
+                # gives one reload for either change.
+                self.hass.config_entries.async_update_entry(
+                    self.config_entry, data=self._new_data, options=self._options
+                )
+                self.hass.config_entries.async_schedule_reload(
+                    self.config_entry.entry_id
+                )
             return self.async_create_entry(data=self._options)
 
         price_unit = _price_unit(
-            self.hass, self.config_entry.data.get(CONF_NORDPOOL_SENSOR)
+            self.hass,
+            (self._new_data or self.config_entry.data).get(CONF_NORDPOOL_SENSOR),
         )
         schema = vol.Schema(
             {

@@ -112,7 +112,7 @@ To schedule on what you actually pay, for example Nord Pool plus taxes and grid 
 | `raw_today` | List of today's prices: `{"start": ..., "end": ..., "value": ...}`, one entry per 15 minutes |
 | `raw_tomorrow` | The same for tomorrow. Empty until the prices are published |
 
-The entries must be 15 minutes long. With hourly entries, the device would run four times as long as configured.
+`start` must include the UTC offset (e.g. `2026-01-01T00:00:00+01:00`) and `value` must be a number, not text. The entries must be 15 minutes long: with hourly entries, the device would run four times as long as configured.
 
 ## Scheduling Strategies
 
