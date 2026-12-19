@@ -296,6 +296,7 @@ class TestRefreshTracking:
         coordinator._store = MagicMock()
         coordinator._store.async_save = AsyncMock()
         coordinator._last_on_time = None
+        coordinator._window_restart_time = None
         coordinator._hours_override = None
         coordinator._exclude_from_override = None
         coordinator._exclude_until_override = None
@@ -1248,3 +1249,85 @@ async def test_min_off_hours_option_reaches_scheduler(now, today_prices):
     fingerprint = coord._compute_options_fingerprint()
     entry.options = {**entry.options, "min_off_hours": 2.0}
     assert coord._compute_options_fingerprint() != fingerprint
+
+
+class TestRestartRollingWindow:
+    """Restarting the rolling window ignores earlier off time (issue #57)."""
+
+    @pytest.fixture
+    def make_coord(self):
+        from custom_components.power_saver.coordinator import PowerSaverCoordinator
+
+        def _make(options, stored=None):
+            entry = MagicMock()
+            entry.entry_id = "test_restart"
+            entry.data = {"nordpool_sensor": "sensor.nordpool", "nordpool_type": "hacs"}
+            entry.options = options
+            with patch("custom_components.power_saver.coordinator.Store") as store:
+                store.return_value.async_load = AsyncMock(return_value=stored)
+                store.return_value.async_save = AsyncMock()
+                coord = PowerSaverCoordinator(MagicMock(), entry)
+            coord._control_entities = AsyncMock()
+            coord.async_request_refresh = AsyncMock()
+            return coord
+
+        return _make
+
+    async def _last_on_passed(self, coord, now, prices):
+        """Run an update and return the last_on_time the scheduler got."""
+        from custom_components.power_saver import scheduler as ps_scheduler
+
+        with patch(
+            "custom_components.power_saver.coordinator.async_get_prices",
+            AsyncMock(return_value=(prices, [])),
+        ), patch(
+            "custom_components.power_saver.coordinator.dt_util.now", return_value=now,
+        ), patch.object(
+            ps_scheduler, "build_schedule", wraps=ps_scheduler.build_schedule,
+        ) as spy:
+            await coord._async_update_data()
+        return spy.call_args.kwargs["last_on_time"]
+
+    OPTIONS = {"strategy": "minimum_runtime", "min_hours_on": 2.0, "rolling_window": 24.0}
+
+    async def test_restart_is_used_persisted_and_keeps_last_active(
+        self, make_coord, now, today_prices
+    ):
+        """The scheduler counts from the restart, also after an HA restart,
+        while last_on_time (the Last Active sensor) is untouched."""
+        long_ago = now - timedelta(hours=40)
+        coord = make_coord(self.OPTIONS, {"last_on_time": long_ago.isoformat()})
+        assert await self._last_on_passed(coord, now, today_prices) == long_ago
+
+        coord._last_on_time = long_ago  # overdue, so it was activated above
+        with patch(
+            "custom_components.power_saver.coordinator.dt_util.now", return_value=now,
+        ):
+            await coord.async_restart_rolling_window()
+        assert coord._locked_schedule is None
+        assert coord.last_on_time == long_ago
+        coord.async_request_refresh.assert_awaited_once()
+
+        saved = coord._store.async_save.await_args.args[0]
+        restored = make_coord(self.OPTIONS, saved)
+        later = now + timedelta(minutes=15)
+        assert await self._last_on_passed(restored, later, today_prices) == now
+
+    async def test_later_activity_wins_over_restart(self, make_coord, now, today_prices):
+        """Once the device has run after the restart, that time counts."""
+        coord = make_coord(
+            self.OPTIONS,
+            {
+                "last_on_time": (now - timedelta(hours=1)).isoformat(),
+                "window_restart_time": (now - timedelta(hours=5)).isoformat(),
+            },
+        )
+        assert await self._last_on_passed(coord, now, today_prices) == now - timedelta(hours=1)
+
+    async def test_rejected_for_lowest_price(self, make_coord):
+        """Lowest Price has no rolling window, so the action fails clearly."""
+        from homeassistant.exceptions import ServiceValidationError
+
+        coord = make_coord({"strategy": "lowest_price"})
+        with pytest.raises(ServiceValidationError, match="Minimum Runtime"):
+            await coord.async_restart_rolling_window()

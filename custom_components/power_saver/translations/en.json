@@ -260,6 +260,16 @@
           "description": "The Power Saver device to configure."
         }
       }
+    },
+    "restart_rolling_window": {
+      "name": "Restart rolling window",
+      "description": "Start the rolling window over from now (Minimum Runtime only), as if the device had just been active. Time it has been off before this no longer counts, so the minimum hours are placed in the cheapest slots of a new window. Useful when the device has been unavailable, for example an EV that has just been plugged in. The schedule is recomputed immediately.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "The Power Saver device to configure."
+        }
+      }
     }
   }
 }

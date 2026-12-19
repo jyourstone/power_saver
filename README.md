@@ -40,7 +40,7 @@
 ## Requirements
 
 - Home Assistant 2024.11.0 or newer
-- Nord Pool integration, either the [native addon](https://www.home-assistant.io/integrations/nordpool/) or the [HACS custom addon](https://github.com/custom-components/nordpool), installed and configured
+- Nord Pool integration, either the [native addon](https://www.home-assistant.io/integrations/nordpool/) or the [HACS custom addon](https://github.com/custom-components/nordpool), installed and configured, or another [sensor with prices in the same format](#custom-price-sensors)
 
 ## Installation
 
@@ -103,6 +103,17 @@ When the schedule changes state, Power Saver turns the controlled entities on or
 
 All settings can be changed at any time via **Settings** -> **Devices & Services** -> **Power Saver** -> **Configure**. The options flow follows the same 3-step structure. Changes take effect immediately.
 
+### Custom price sensors
+
+To schedule on what you actually pay, for example Nord Pool plus taxes and grid fees, you can use any sensor with prices in the same format as the HACS Nord Pool sensor, such as a template sensor. It shows up in the Nord Pool sensor list when it has these attributes:
+
+| Attribute | Description |
+|-----------|-------------|
+| `raw_today` | List of today's prices: `{"start": ..., "end": ..., "value": ...}`, one entry per 15 minutes |
+| `raw_tomorrow` | The same for tomorrow. Empty until the prices are published |
+
+The entries must be 15 minutes long. With hourly entries, the device would run four times as long as configured.
+
 ## Scheduling Strategies
 
 ### Lowest Price
@@ -130,7 +141,7 @@ How it works:
 2. A rolling window defines the total period (e.g., 28 hours). The device must be on for at least the minimum hours within this window
 3. Within each window, the cheapest available slots are activated up to the minimum hours quota
 4. Runtime can be spread across individual 15-minute slots or grouped into consecutive blocks inside each window (if minimum consecutive hours is set)
-5. On first run (no history), the full window is available for scheduling
+5. The window counts from when the device was last active, so after a long time off it runs right away. On first run (no history), the full window is available for scheduling. Use the `power_saver.restart_rolling_window` action to start over from now, for example when an EV is plugged in
 6. Always-cheap slots get bonus activations outside the scheduled window
 
 ## Sensors
@@ -169,14 +180,17 @@ The two switches are mutually exclusive — enabling one automatically disables 
 
 ### Service calls
 
-Power Saver exposes two services for dynamically overriding the number of scheduled hours at runtime. This is useful when the required runtime depends on external factors like outdoor temperature, solar production, or weather forecasts — call the service from an automation to adjust the schedule on the fly.
+Power Saver exposes services for adjusting the schedule at runtime. This is useful when the required runtime depends on external factors like outdoor temperature, solar production, or weather forecasts — call the service from an automation to adjust the schedule on the fly.
 
 | Service | Description |
 |---------|-------------|
 | `power_saver.set_schedule_hours` | Override the number of hours to activate. Works for both strategies (Lowest Price: hours per period; Minimum Runtime: minimum hours on). The schedule is recomputed immediately. The override persists across restarts until cleared. |
 | `power_saver.clear_schedule_hours_override` | Remove a previously set override and revert to the value in the integration options. |
+| `power_saver.set_exclude_times` | Override the excluded time range. The schedule is recomputed immediately. The override persists across restarts until cleared. |
+| `power_saver.clear_exclude_times_override` | Remove a previously set exclude times override and revert to the integration options. |
+| `power_saver.restart_rolling_window` | Minimum Runtime only. Start the rolling window over from now, as if the device had just been active, so earlier off time no longer counts. The schedule is recomputed immediately. |
 
-Both services require a `device_id` parameter — the Power Saver device to target. In the UI the device picker only shows Power Saver devices.
+All services require a `device_id` parameter — the Power Saver device to target. In the UI the device picker only shows Power Saver devices.
 
 **Example automation** — Set heat pump runtime based on outdoor temperature:
 

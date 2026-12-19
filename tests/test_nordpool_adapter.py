@@ -386,6 +386,59 @@ class TestFindAllNordpoolSensors:
         assert entity_se4.entity_id in entity_ids
         assert entity_se3.entity_id in entity_ids
 
+    @pytest.mark.parametrize("registered", [True, False])
+    async def test_compatible_template_sensor_is_found(
+        self, hass: HomeAssistant, registered
+    ):
+        """A sensor from any platform with prices in the Nord Pool format is
+        offered, also without a unique_id (not in the entity registry) and
+        before tomorrow's prices have arrived."""
+        entity_id = "sensor.price_with_fees"
+        if registered:
+            er.async_get(hass).async_get_or_create(
+                domain="sensor",
+                platform="template",
+                unique_id="price_with_fees",
+                suggested_object_id="price_with_fees",
+            )
+        hass.states.async_set(
+            entity_id,
+            "0.33",
+            {
+                "friendly_name": "Price with fees",
+                "raw_today": [
+                    {
+                        "start": "2026-02-06T00:00:00+02:00",
+                        "end": "2026-02-06T00:15:00+02:00",
+                        "value": 0.3,
+                    }
+                ],
+                "raw_tomorrow": None,
+            },
+        )
+
+        assert find_all_nordpool_sensors(hass) == [
+            (entity_id, NORDPOOL_TYPE_HACS, "Price with fees")
+        ]
+
+    @pytest.mark.parametrize(
+        "raw_today",
+        [
+            "not a price list",
+            [],
+            [{"hour": "2026-02-06T00:00:00+02:00", "price": 0.3}],
+        ],
+    )
+    async def test_incompatible_raw_today_is_ignored(
+        self, hass: HomeAssistant, raw_today
+    ):
+        """A raw_today attribute in another format isn't a usable price list."""
+        hass.states.async_set(
+            "sensor.other", "1", {"raw_today": raw_today, "raw_tomorrow": []}
+        )
+
+        assert find_all_nordpool_sensors(hass) == []
+
     async def test_hacs_sensor_not_duplicated_as_native(self, hass: HomeAssistant):
         """HACS sensor should not appear twice (once as HACS, once as native)."""
         entry = MockConfigEntry(

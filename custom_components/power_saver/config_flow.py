@@ -448,6 +448,11 @@ class PowerSaverOptionsFlow(OptionsFlowWithReload):
                     self.hass.config_entries.async_update_entry(
                         self.config_entry, data=new_data
                     )
+                    # The sensor is read at setup, and Home Assistant only
+                    # reloads by itself when the options change, not the data.
+                    self.hass.config_entries.async_schedule_reload(
+                        self.config_entry.entry_id
+                    )
 
             if not errors:
                 self._options = dict(user_input)

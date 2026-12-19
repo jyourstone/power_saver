@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date, datetime, timedelta
+from typing import Any
 
 import aiohttp
 
@@ -100,6 +101,16 @@ def _get_friendly_name(hass: HomeAssistant, entity_id: str) -> str:
     return entity_id
 
 
+def _has_nordpool_format(prices: Any) -> bool:
+    """Whether a raw_today value is a list of {"start", "value", ...} entries."""
+    return (
+        isinstance(prices, list)
+        and bool(prices)
+        and isinstance(prices[0], dict)
+        and {"start", "value"} <= prices[0].keys()
+    )
+
+
 def find_all_nordpool_sensors(
     hass: HomeAssistant,
 ) -> list[tuple[str, str, str]]:
@@ -115,16 +126,23 @@ def find_all_nordpool_sensors(
     found: list[tuple[str, str, str]] = []
     seen_entity_ids: set[str] = set()
 
-    # Check for HACS Nord Pool: nordpool platform sensor with raw_today attribute
-    for entity_entry in registry.entities.values():
-        if entity_entry.domain != "sensor" or entity_entry.platform != "nordpool":
+    # Check for HACS Nord Pool and compatible sensors (e.g. a template sensor
+    # that adds taxes and fees). Sensors from other platforms must have price
+    # entries in the Nord Pool format, since other integrations use the same
+    # attribute name with different keys. Iterates states, not the registry:
+    # template sensors without a unique_id aren't registered.
+    for state in hass.states.async_all("sensor"):
+        raw_today = state.attributes.get("raw_today")
+        if raw_today is None:
             continue
-        state = hass.states.get(entity_entry.entity_id)
-        if state is not None and state.attributes.get("raw_today") is not None:
-            label = _get_friendly_name(hass, entity_entry.entity_id)
-            _LOGGER.debug("Found HACS Nord Pool sensor: %s", entity_entry.entity_id)
-            found.append((entity_entry.entity_id, NORDPOOL_TYPE_HACS, label))
-            seen_entity_ids.add(entity_entry.entity_id)
+        entity_entry = registry.async_get(state.entity_id)
+        is_nordpool = entity_entry is not None and entity_entry.platform == "nordpool"
+        if not is_nordpool and not _has_nordpool_format(raw_today):
+            continue
+        _LOGGER.debug("Found HACS-compatible Nord Pool sensor: %s", state.entity_id)
+        label = _get_friendly_name(hass, state.entity_id)
+        found.append((state.entity_id, NORDPOOL_TYPE_HACS, label))
+        seen_entity_ids.add(state.entity_id)
 
     # Check for native Nord Pool: all config entries with domain "nordpool"
     # Native unique_id format: "{area}-{key}" — only include "current_price" sensors

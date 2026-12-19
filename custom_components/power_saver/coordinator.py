@@ -10,6 +10,7 @@ import logging
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
     async_call_later,
@@ -133,6 +134,7 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         self._hours_override: float | None = None
         self._exclude_from_override: str | None = None
         self._exclude_until_override: str | None = None
+        self._window_restart_time: datetime | None = None
 
     @property
     def last_on_time(self) -> datetime | None:
@@ -203,6 +205,25 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         self._exclude_until_override = None
         self._locked_schedule = None  # Force schedule recomputation
         _LOGGER.info("Exclude times override cleared")
+        await self._async_save_state()
+        await self.async_request_refresh()
+
+    async def async_restart_rolling_window(self) -> None:
+        """Start the Minimum Runtime rolling window over from now.
+
+        Off time before this moment no longer counts. Kept apart from
+        last_on_time so the Last Active sensor still shows when the device
+        really was active.
+        """
+        strategy = self.config_entry.options.get(CONF_STRATEGY, DEFAULT_STRATEGY)
+        if strategy != STRATEGY_MINIMUM_RUNTIME:
+            raise ServiceValidationError(
+                "Restarting the rolling window only works with the "
+                "Minimum Runtime strategy"
+            )
+        self._window_restart_time = dt_util.now()
+        self._locked_schedule = None  # Force schedule recomputation
+        _LOGGER.info("Rolling window restarted")
         await self._async_save_state()
         await self.async_request_refresh()
 
@@ -586,7 +607,10 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
                 min_off_hours=min_off_hours,
                 # Max Off Time specific
                 max_hours_off=max_hours_off,
-                last_on_time=self._last_on_time,
+                last_on_time=max(
+                    filter(None, (self._last_on_time, self._window_restart_time)),
+                    default=None,
+                ),
                 # Shared
                 always_cheap=always_cheap,
                 always_expensive=always_expensive,
@@ -818,7 +842,8 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
                 _LOGGER.debug("No previous state found in storage")
                 return
             # The schedule is always recomputed on startup using current prices.
-            # Only last_on_time is restored (needed by Minimum Runtime).
+            # Only last_on_time and the window restart are restored (needed
+            # by Minimum Runtime).
             last_on_iso = data.get("last_on_time")
             if last_on_iso:
                 try:
@@ -828,6 +853,12 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
                     )
                 except (ValueError, TypeError):
                     self._last_on_time = None
+            restart_iso = data.get("window_restart_time")
+            if restart_iso:
+                try:
+                    self._window_restart_time = datetime.fromisoformat(restart_iso)
+                except (ValueError, TypeError):
+                    self._window_restart_time = None
             hours_override = data.get("hours_override")
             if hours_override is not None:
                 if isinstance(hours_override, (int, float)) and 0 <= hours_override <= 24:
@@ -873,6 +904,11 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
                     "last_on_time": (
                         self._last_on_time.isoformat()
                         if self._last_on_time
+                        else None
+                    ),
+                    "window_restart_time": (
+                        self._window_restart_time.isoformat()
+                        if self._window_restart_time
                         else None
                     ),
                     "hours_override": self._hours_override,

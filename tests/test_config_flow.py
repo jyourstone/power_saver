@@ -518,13 +518,16 @@ async def test_options_flow_change_nordpool_sensor(
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
     assert result["type"] is FlowResultType.FORM
 
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {
-            CONF_NORDPOOL_SENSOR: entity_se3.entity_id,
-            CONF_STRATEGY: STRATEGY_LOWEST_PRICE,
-        },
-    )
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                CONF_NORDPOOL_SENSOR: entity_se3.entity_id,
+                CONF_STRATEGY: STRATEGY_LOWEST_PRICE,
+            },
+        )
+    # The sensor is only read at setup, so the entry must be reloaded
+    reload.assert_called_once_with(config_entry.entry_id)
 
     # Step 2: lowest_price
     assert result["type"] is FlowResultType.FORM
