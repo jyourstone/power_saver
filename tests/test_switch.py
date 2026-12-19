@@ -268,8 +268,8 @@ async def test_force_off_switch_restore_no_previous_state():
 @pytest.mark.parametrize("switch_class", [ForceOnSwitch, ForceOffSwitch])
 @pytest.mark.parametrize("stored", [True, False])
 async def test_force_switch_prefers_stored_state(switch_class, stored):
-    """The switch's own last state can be stale after a crash, so the stored
-    state wins, and an active override is sent to the entities again."""
+    """The switch's own last state can be stale after a crash, so it isn't used
+    when the coordinator has loaded the override."""
     coordinator = MagicMock()
     coordinator.force_state_known = True
     coordinator.force_on_active = coordinator.force_off_active = stored
@@ -280,4 +280,5 @@ async def test_force_switch_prefers_stored_state(switch_class, stored):
     with patch.object(switch, "async_get_last_state", return_value=stale):
         await switch.async_added_to_hass()
 
-    assert coordinator.async_set_force_on.await_count == int(stored)
+    coordinator.async_set_force_on.assert_not_awaited()
+    assert switch.is_on is stored

@@ -225,7 +225,7 @@ def _get_hacs_prices(
         return [
             slot
             for slot in state.attributes.get(key) or []
-            if isinstance(slot, dict) and slot.get("value") is not None
+            if isinstance(slot, dict) and isinstance(slot.get("value"), (int, float))
         ]
 
     return _read("raw_today"), _read("raw_tomorrow")

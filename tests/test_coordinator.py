@@ -1400,11 +1400,13 @@ async def test_force_override_applies_from_first_refresh(now, today_prices, forc
         data = await after._async_update_data()
 
     assert data.current_state == state
-    after._control_entities.assert_not_awaited()
+    # Sent by the coordinator, so it also works if the switch is disabled
+    after._control_entities.assert_awaited_once_with(state)
 
 
 async def test_window_restart_wins_in_repeated_dst_hour(now, today_prices):
-    """Times in the repeated autumn hour are compared by instant, not by clock."""
+    """Times in the repeated autumn hour are compared by instant, not by clock,
+    and passed in UTC so a deadline is the same before and after a restart."""
     from zoneinfo import ZoneInfo
 
     from custom_components.power_saver import scheduler as ps_scheduler
@@ -1433,4 +1435,5 @@ async def test_window_restart_wins_in_repeated_dst_hour(now, today_prices):
     ) as spy:
         await coord._async_update_data()
 
-    assert spy.call_args.kwargs["last_on_time"].fold == 1
+    passed = spy.call_args.kwargs["last_on_time"]
+    assert passed.isoformat() == "2026-10-25T01:10:00+00:00"

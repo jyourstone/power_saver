@@ -242,7 +242,8 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         self.force_state_known = True
         if active:
             self._force_off = False
-            await self._control_entities(STATE_ACTIVE)
+            await self._control_entities(STATE_FORCED_ON)
+            self._previous_state = STATE_FORCED_ON
         else:
             self._previous_state = None  # Force re-evaluation on next update
         await self._async_save_state()
@@ -256,7 +257,8 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         self.force_state_known = True
         if active:
             self._force_on = False
-            await self._control_entities(STATE_STANDBY)
+            await self._control_entities(STATE_FORCED_OFF)
+            self._previous_state = STATE_FORCED_OFF
         else:
             self._previous_state = None  # Force re-evaluation on next update
         await self._async_save_state()
@@ -627,9 +629,13 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
                 min_off_hours=min_off_hours,
                 # Max Off Time specific
                 max_hours_off=max_hours_off,
+                # In UTC, so hours added to it are real hours across DST changes
                 last_on_time=max(
-                    filter(None, (self._last_on_time, self._window_restart_time)),
-                    key=datetime.timestamp,
+                    (
+                        dt_util.as_utc(t)
+                        for t in (self._last_on_time, self._window_restart_time)
+                        if t is not None
+                    ),
                     default=None,
                 ),
                 # Shared
@@ -712,15 +718,13 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         # Force on/off mode: bypass schedule
         if self._force_on:
             current_state = STATE_FORCED_ON
-            self._previous_state = STATE_FORCED_ON
         elif self._force_off:
             current_state = STATE_FORCED_OFF
-            self._previous_state = STATE_FORCED_OFF
-        else:
-            # Control entities on state change
-            if current_state != self._previous_state:
-                await self._control_entities(current_state)
-                self._previous_state = current_state
+
+        # Control entities on state change
+        if current_state != self._previous_state:
+            await self._control_entities(current_state)
+            self._previous_state = current_state
 
         return PowerSaverData(
             schedule=schedule,
