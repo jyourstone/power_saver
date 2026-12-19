@@ -221,11 +221,11 @@ def _get_hacs_prices(
         return [], []
 
     def _read(key: str) -> list[dict]:
-        # Entries can lack a price, e.g. before tomorrow's are published
+        # Skip entries without a price, e.g. before tomorrow's are published
         return [
             slot
             for slot in state.attributes.get(key) or []
-            if slot.get("value") is not None
+            if isinstance(slot, dict) and slot.get("value") is not None
         ]
 
     return _read("raw_today"), _read("raw_tomorrow")

@@ -1362,3 +1362,75 @@ async def test_no_emergency_while_home_assistant_is_starting(now):
 
         hass.state = CoreState.running
         assert (await coord._async_update_data()).emergency_mode is True
+
+
+@pytest.mark.parametrize(
+    ("force", "state"), [("force_on", "forced_on"), ("force_off", "forced_off")]
+)
+async def test_force_override_applies_from_first_refresh(now, today_prices, force, state):
+    """Always on/off is loaded before the first refresh after a reload, since the
+    switches restore too late to stop a command against the override."""
+    from custom_components.power_saver.coordinator import PowerSaverCoordinator
+
+    entry = MagicMock()
+    entry.entry_id = "test_force"
+    entry.data = {"nordpool_sensor": "sensor.price", "nordpool_type": "hacs"}
+    entry.options = {"strategy": "lowest_price", "hours_per_period": 2.0}
+
+    def _make(stored):
+        with patch("custom_components.power_saver.coordinator.Store") as store:
+            store.return_value.async_load = AsyncMock(return_value=stored)
+            store.return_value.async_save = AsyncMock()
+            coord = PowerSaverCoordinator(MagicMock(), entry)
+        coord._control_entities = AsyncMock()
+        coord.async_request_refresh = AsyncMock()
+        return coord
+
+    before = _make(None)
+    await before._async_save_state()
+    # Not known yet: saving it would hide the switches' own state on upgrade
+    assert force not in before._store.async_save.await_args.args[0]
+    await getattr(before, f"async_set_{force}")(True)
+    after = _make(before._store.async_save.await_args.args[0])
+
+    with patch(
+        "custom_components.power_saver.coordinator.async_get_prices",
+        AsyncMock(return_value=(today_prices, [])),
+    ), patch("custom_components.power_saver.coordinator.dt_util.now", return_value=now):
+        data = await after._async_update_data()
+
+    assert data.current_state == state
+    after._control_entities.assert_not_awaited()
+
+
+async def test_window_restart_wins_in_repeated_dst_hour(now, today_prices):
+    """Times in the repeated autumn hour are compared by instant, not by clock."""
+    from zoneinfo import ZoneInfo
+
+    from custom_components.power_saver import scheduler as ps_scheduler
+    from custom_components.power_saver.coordinator import PowerSaverCoordinator
+
+    tz = ZoneInfo("Europe/Stockholm")
+    entry = MagicMock()
+    entry.entry_id = "test_dst"
+    entry.data = {"nordpool_sensor": "sensor.price", "nordpool_type": "hacs"}
+    entry.options = {"strategy": "minimum_runtime"}
+    with patch("custom_components.power_saver.coordinator.Store"):
+        coord = PowerSaverCoordinator(MagicMock(), entry)
+    coord._state_loaded = True
+    coord._control_entities = AsyncMock()
+    coord._async_save_state = AsyncMock()
+    coord._last_on_time = datetime(2026, 10, 25, 2, 50, tzinfo=tz)
+    coord._window_restart_time = datetime(2026, 10, 25, 2, 10, tzinfo=tz, fold=1)
+
+    with patch(
+        "custom_components.power_saver.coordinator.async_get_prices",
+        AsyncMock(return_value=(today_prices, [])),
+    ), patch(
+        "custom_components.power_saver.coordinator.dt_util.now", return_value=now,
+    ), patch.object(
+        ps_scheduler, "build_schedule", wraps=ps_scheduler.build_schedule,
+    ) as spy:
+        await coord._async_update_data()
+
+    assert spy.call_args.kwargs["last_on_time"].fold == 1

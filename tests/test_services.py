@@ -44,6 +44,7 @@ async def test_async_set_hours_override():
         coordinator._store.async_save = AsyncMock()
         coordinator._last_on_time = None
         coordinator._window_restart_time = None
+        coordinator.force_state_known = False
         coordinator.async_request_refresh = AsyncMock()
         coordinator.logger = MagicMock()
 
@@ -77,6 +78,7 @@ async def test_async_clear_hours_override():
         coordinator._store.async_save = AsyncMock()
         coordinator._last_on_time = None
         coordinator._window_restart_time = None
+        coordinator.force_state_known = False
         coordinator.async_request_refresh = AsyncMock()
         coordinator.logger = MagicMock()
 
@@ -133,6 +135,7 @@ async def test_hours_override_restored_from_storage():
         coordinator._hours_override = None
         coordinator._last_on_time = None
         coordinator._window_restart_time = None
+        coordinator.force_state_known = False
         coordinator._store = MagicMock()
         coordinator._store.async_load = AsyncMock(
             return_value={"last_on_time": None, "hours_override": 12.5}
@@ -160,6 +163,7 @@ async def test_hours_override_not_restored_when_absent():
         coordinator._hours_override = None
         coordinator._last_on_time = None
         coordinator._window_restart_time = None
+        coordinator.force_state_known = False
         coordinator._store = MagicMock()
         coordinator._store.async_load = AsyncMock(
             return_value={"last_on_time": None}
@@ -224,6 +228,7 @@ async def test_async_set_exclude_times_override():
         coordinator._store.async_save = AsyncMock()
         coordinator._last_on_time = None
         coordinator._window_restart_time = None
+        coordinator.force_state_known = False
         coordinator.async_request_refresh = AsyncMock()
         coordinator.logger = MagicMock()
 
@@ -260,6 +265,7 @@ async def test_async_clear_exclude_times_override():
         coordinator._store.async_save = AsyncMock()
         coordinator._last_on_time = None
         coordinator._window_restart_time = None
+        coordinator.force_state_known = False
         coordinator.async_request_refresh = AsyncMock()
         coordinator.logger = MagicMock()
 
@@ -324,6 +330,7 @@ async def test_exclude_times_override_restored_from_storage():
         coordinator._exclude_until_override = None
         coordinator._last_on_time = None
         coordinator._window_restart_time = None
+        coordinator.force_state_known = False
         coordinator._store = MagicMock()
         coordinator._store.async_load = AsyncMock(
             return_value={
@@ -360,6 +367,7 @@ async def test_exclude_times_override_not_restored_when_absent():
         coordinator._exclude_until_override = None
         coordinator._last_on_time = None
         coordinator._window_restart_time = None
+        coordinator.force_state_known = False
         coordinator._store = MagicMock()
         coordinator._store.async_load = AsyncMock(
             return_value={"last_on_time": None}
@@ -389,6 +397,7 @@ async def test_invalid_exclude_times_override_not_restored():
         coordinator._exclude_until_override = None
         coordinator._last_on_time = None
         coordinator._window_restart_time = None
+        coordinator.force_state_known = False
         coordinator._store = MagicMock()
         coordinator._store.async_load = AsyncMock(
             return_value={

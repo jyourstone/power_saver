@@ -70,10 +70,14 @@ class _ForceSwitch(
         await getattr(self.coordinator, self._set_method)(False)
 
     async def async_added_to_hass(self) -> None:
-        """Restore previous state on startup."""
+        """Restore previous state on startup and apply it to the entities."""
         await super().async_added_to_hass()
-        last_state = await self.async_get_last_state()
-        if last_state is not None and last_state.state == "on":
+        if self.coordinator.force_state_known:
+            restore = self.is_on
+        else:
+            last_state = await self.async_get_last_state()
+            restore = last_state is not None and last_state.state == "on"
+        if restore:
             _LOGGER.info("Restoring %s state: ON", self._log_label)
             await getattr(self.coordinator, self._set_method)(True)
 

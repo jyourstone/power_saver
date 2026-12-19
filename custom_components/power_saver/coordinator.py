@@ -141,6 +141,9 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         self._exclude_from_override: str | None = None
         self._exclude_until_override: str | None = None
         self._window_restart_time: datetime | None = None
+        # Whether Always on/off has been loaded or set. Stores from before v3.4
+        # don't have it, so the switches restore it once from their own state.
+        self.force_state_known: bool = False
 
     @property
     def last_on_time(self) -> datetime | None:
@@ -236,11 +239,13 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         if self._force_on and not active:
             self._cancel_control_verify()  # Stop retrying the cleared override
         self._force_on = active
+        self.force_state_known = True
         if active:
             self._force_off = False
             await self._control_entities(STATE_ACTIVE)
         else:
             self._previous_state = None  # Force re-evaluation on next update
+        await self._async_save_state()
         await self.async_request_refresh()
 
     async def async_set_force_off(self, active: bool) -> None:
@@ -248,11 +253,13 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         if self._force_off and not active:
             self._cancel_control_verify()  # Stop retrying the cleared override
         self._force_off = active
+        self.force_state_known = True
         if active:
             self._force_on = False
             await self._control_entities(STATE_STANDBY)
         else:
             self._previous_state = None  # Force re-evaluation on next update
+        await self._async_save_state()
         await self.async_request_refresh()
 
     async def _async_setup(self) -> None:
@@ -622,6 +629,7 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
                 max_hours_off=max_hours_off,
                 last_on_time=max(
                     filter(None, (self._last_on_time, self._window_restart_time)),
+                    key=datetime.timestamp,
                     default=None,
                 ),
                 # Shared
@@ -865,6 +873,11 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
                     )
                 except (ValueError, TypeError):
                     self._last_on_time = None
+            # The switches restore after the first refresh, which must not
+            # control the entities against an active override.
+            self.force_state_known = "force_on" in data
+            self._force_on = data.get("force_on") is True
+            self._force_off = data.get("force_off") is True
             self._window_restart_time = dt_util.parse_datetime(
                 data.get("window_restart_time") or ""
             )
@@ -919,6 +932,11 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
                         self._window_restart_time.isoformat()
                         if self._window_restart_time
                         else None
+                    ),
+                    **(
+                        {"force_on": self._force_on, "force_off": self._force_off}
+                        if self.force_state_known
+                        else {}
                     ),
                     "hours_override": self._hours_override,
                     "exclude_from_override": getattr(
