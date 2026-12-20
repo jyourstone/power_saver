@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -101,6 +102,15 @@ def _get_friendly_name(hass: HomeAssistant, entity_id: str) -> str:
     return entity_id
 
 
+def _is_price(value: Any) -> bool:
+    """Whether value is a usable price (HACS Nord Pool uses inf for missing)."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
 def _has_nordpool_format(prices: Any) -> bool:
     """Whether a raw_today value is a list of {"start", "value", ...} entries.
 
@@ -112,7 +122,7 @@ def _has_nordpool_format(prices: Any) -> bool:
             start = datetime.fromisoformat(start)
     except (IndexError, KeyError, TypeError, ValueError):
         return False
-    return start.tzinfo is not None and isinstance(value, (int, float))
+    return start.tzinfo is not None and _is_price(value)
 
 
 def find_all_nordpool_sensors(
@@ -225,7 +235,7 @@ def _get_hacs_prices(
         return [
             slot
             for slot in state.attributes.get(key) or []
-            if isinstance(slot, dict) and isinstance(slot.get("value"), (int, float))
+            if isinstance(slot, dict) and _is_price(slot.get("value"))
         ]
 
     return _read("raw_today"), _read("raw_tomorrow")

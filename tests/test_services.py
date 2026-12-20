@@ -51,7 +51,7 @@ async def test_async_set_hours_override():
         await coordinator.async_set_hours_override(18.0)
 
         assert coordinator._hours_override == 18.0
-        assert coordinator._locked_schedule is None  # Schedule invalidated
+        assert coordinator._options_fingerprint is None  # Schedule recomputed
         coordinator.async_request_refresh.assert_awaited_once()
         coordinator._store.async_save.assert_awaited_once()
         # Verify saved data includes the override
@@ -85,7 +85,7 @@ async def test_async_clear_hours_override():
         await coordinator.async_clear_hours_override()
 
         assert coordinator._hours_override is None
-        assert coordinator._locked_schedule is None  # Schedule invalidated
+        assert coordinator._options_fingerprint is None  # Schedule recomputed
         coordinator.async_request_refresh.assert_awaited_once()
         saved_data = coordinator._store.async_save.call_args[0][0]
         assert saved_data["hours_override"] is None
@@ -236,7 +236,7 @@ async def test_async_set_exclude_times_override():
 
         assert coordinator._exclude_from_override == "22:00"
         assert coordinator._exclude_until_override == "06:00"
-        assert coordinator._locked_schedule is None
+        assert coordinator._options_fingerprint is None  # Schedule recomputed
         coordinator.async_request_refresh.assert_awaited_once()
         coordinator._store.async_save.assert_awaited_once()
         saved_data = coordinator._store.async_save.call_args[0][0]
@@ -273,7 +273,7 @@ async def test_async_clear_exclude_times_override():
 
         assert coordinator._exclude_from_override is None
         assert coordinator._exclude_until_override is None
-        assert coordinator._locked_schedule is None
+        assert coordinator._options_fingerprint is None  # Schedule recomputed
         coordinator.async_request_refresh.assert_awaited_once()
         saved_data = coordinator._store.async_save.call_args[0][0]
         assert saved_data["exclude_from_override"] is None

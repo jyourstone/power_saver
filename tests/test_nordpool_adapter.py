@@ -253,7 +253,11 @@ async def test_hacs_entries_without_price_are_skipped(hass: HomeAssistant):
         "sensor.price",
         "0.3",
         {
-            "raw_today": [slot, {**slot, "value": None}, {**slot, "value": "0.3"}, None],
+            "raw_today": [
+                slot,
+                *({**slot, "value": v} for v in (None, "0.3", True, float("inf"), float("nan"))),
+                None,
+            ],
             "raw_tomorrow": [{**slot, "value": None}],
         },
     )

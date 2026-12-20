@@ -180,7 +180,7 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
     async def async_set_hours_override(self, hours: float) -> None:
         """Set a runtime hours override, replacing the config entry value."""
         self._hours_override = hours
-        self._locked_schedule = None  # Force schedule recomputation
+        self._options_fingerprint = None  # Force schedule recomputation
         _LOGGER.info("Schedule hours override set to %s", hours)
         await self._async_save_state()
         await self.async_request_refresh()
@@ -188,7 +188,7 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
     async def async_clear_hours_override(self) -> None:
         """Clear the runtime hours override, reverting to config entry value."""
         self._hours_override = None
-        self._locked_schedule = None  # Force schedule recomputation
+        self._options_fingerprint = None  # Force schedule recomputation
         _LOGGER.info("Schedule hours override cleared")
         await self._async_save_state()
         await self.async_request_refresh()
@@ -199,7 +199,7 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         """Set a runtime exclude times override, replacing config entry values."""
         self._exclude_from_override = exclude_from
         self._exclude_until_override = exclude_until
-        self._locked_schedule = None  # Force schedule recomputation
+        self._options_fingerprint = None  # Force schedule recomputation
         _LOGGER.info(
             "Exclude times override set to %s - %s",
             exclude_from,
@@ -212,7 +212,7 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         """Clear the runtime exclude times override, reverting to config values."""
         self._exclude_from_override = None
         self._exclude_until_override = None
-        self._locked_schedule = None  # Force schedule recomputation
+        self._options_fingerprint = None  # Force schedule recomputation
         _LOGGER.info("Exclude times override cleared")
         await self._async_save_state()
         await self.async_request_refresh()
@@ -229,7 +229,7 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
                 "Minimum Runtime strategy"
             )
         self._window_restart_time = dt_util.now()
-        self._locked_schedule = None  # Force schedule recomputation
+        self._options_fingerprint = None  # Force schedule recomputation
         _LOGGER.info("Rolling window restarted")
         await self._async_save_state()
         await self.async_request_refresh()
@@ -694,18 +694,6 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         min_price = round(min(today_prices), 3) if today_prices else None
         max_price = round(max(today_prices), 3) if today_prices else None
 
-        # Update last_on_time for Minimum Runtime strategy
-        if strategy == STRATEGY_MINIMUM_RUNTIME and current_state == STATE_ACTIVE:
-            self._last_on_time = now
-
-        # Save last_on_time on active→non-active transitions
-        if (
-            strategy == STRATEGY_MINIMUM_RUNTIME
-            and self._previous_state == STATE_ACTIVE
-            and current_state != STATE_ACTIVE
-        ):
-            await self._async_save_state()
-
         # Compute active hours in period
         active_slots = sum(1 for s in schedule if s.get("status") == STATE_ACTIVE)
         if strategy == STRATEGY_MINIMUM_RUNTIME:
@@ -720,6 +708,14 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
             current_state = STATE_FORCED_ON
         elif self._force_off:
             current_state = STATE_FORCED_OFF
+
+        # Track when the device last ran, for the Minimum Runtime strategy
+        if strategy == STRATEGY_MINIMUM_RUNTIME:
+            running_states = (STATE_ACTIVE, STATE_FORCED_ON)
+            if current_state in running_states:
+                self._last_on_time = now
+            elif self._previous_state in running_states:
+                await self._async_save_state()
 
         # Control entities on state change
         if current_state != self._previous_state:
