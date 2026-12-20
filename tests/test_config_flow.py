@@ -153,7 +153,7 @@ async def setup_two_native_nordpool(hass: HomeAssistant):
         config_entry=entry_se3,
     )
     hass.states.async_set(
-        entity_se3.entity_id, "0.50", {"unit_of_measurement": "SEK/kWh"}
+        entity_se3.entity_id, "0.50", {"unit_of_measurement": "EUR/kWh"}
     )
 
     return entity_se4, entity_se3
@@ -543,14 +543,25 @@ async def test_options_flow_change_nordpool_sensor(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "common_options"
 
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {
-            CONF_SELECTION_MODE: SELECTION_MODE_CHEAPEST,
-        },
+    # Nothing is saved until the last step, but it uses the new sensor's unit
+    assert config_entry.data[CONF_NORDPOOL_SENSOR] == entity_se4.entity_id
+    assert (
+        result["data_schema"].schema[CONF_ALWAYS_CHEAP].config["unit_of_measurement"]
+        == "EUR/kWh"
     )
 
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                CONF_SELECTION_MODE: SELECTION_MODE_CHEAPEST,
+            },
+        )
+
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    # The sensor is only read at setup, so the entry must be reloaded
+    reload.assert_called_once_with(config_entry.entry_id)
+    assert config_entry.options[CONF_HOURS_PER_PERIOD] == 4.0
 
     # Verify data was updated with new sensor
     assert config_entry.data[CONF_NORDPOOL_SENSOR] == entity_se3.entity_id

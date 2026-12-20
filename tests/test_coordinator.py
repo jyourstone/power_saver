@@ -296,6 +296,7 @@ class TestRefreshTracking:
         coordinator._store = MagicMock()
         coordinator._store.async_save = AsyncMock()
         coordinator._last_on_time = None
+        coordinator._window_restart_time = None
         coordinator._hours_override = None
         coordinator._exclude_from_override = None
         coordinator._exclude_until_override = None
@@ -1248,3 +1249,255 @@ async def test_min_off_hours_option_reaches_scheduler(now, today_prices):
     fingerprint = coord._compute_options_fingerprint()
     entry.options = {**entry.options, "min_off_hours": 2.0}
     assert coord._compute_options_fingerprint() != fingerprint
+
+
+class TestRestartRollingWindow:
+    """Restarting the rolling window ignores earlier off time (issue #57)."""
+
+    @pytest.fixture
+    def make_coord(self):
+        from custom_components.power_saver.coordinator import PowerSaverCoordinator
+
+        def _make(options, stored=None):
+            entry = MagicMock()
+            entry.entry_id = "test_restart"
+            entry.data = {"nordpool_sensor": "sensor.nordpool", "nordpool_type": "hacs"}
+            entry.options = options
+            with patch("custom_components.power_saver.coordinator.Store") as store:
+                store.return_value.async_load = AsyncMock(return_value=stored)
+                store.return_value.async_save = AsyncMock()
+                coord = PowerSaverCoordinator(MagicMock(), entry)
+            coord._control_entities = AsyncMock()
+            coord.async_request_refresh = AsyncMock()
+            return coord
+
+        return _make
+
+    async def _last_on_passed(self, coord, now, prices):
+        """Run an update and return the last_on_time the scheduler got."""
+        from custom_components.power_saver import scheduler as ps_scheduler
+
+        with patch(
+            "custom_components.power_saver.coordinator.async_get_prices",
+            AsyncMock(return_value=(prices, [])),
+        ), patch(
+            "custom_components.power_saver.coordinator.dt_util.now", return_value=now,
+        ), patch.object(
+            ps_scheduler, "build_schedule", wraps=ps_scheduler.build_schedule,
+        ) as spy:
+            await coord._async_update_data()
+        return spy.call_args.kwargs["last_on_time"]
+
+    OPTIONS = {"strategy": "minimum_runtime", "min_hours_on": 2.0, "rolling_window": 24.0}
+
+    async def test_restart_is_used_persisted_and_keeps_last_active(
+        self, make_coord, now, today_prices
+    ):
+        """The scheduler counts from the restart, also after an HA restart,
+        while last_on_time (the Last Active sensor) is untouched."""
+        long_ago = now - timedelta(hours=40)
+        coord = make_coord(self.OPTIONS, {"last_on_time": long_ago.isoformat()})
+        assert await self._last_on_passed(coord, now, today_prices) == long_ago
+
+        coord._last_on_time = long_ago  # overdue, so it was activated above
+        with patch(
+            "custom_components.power_saver.coordinator.dt_util.now", return_value=now,
+        ):
+            await coord.async_restart_rolling_window()
+        assert coord._should_recompute_schedule([], now)
+        assert coord.last_on_time == long_ago
+        coord.async_request_refresh.assert_awaited_once()
+
+        saved = coord._store.async_save.await_args.args[0]
+        restored = make_coord(self.OPTIONS, saved)
+        later = now + timedelta(minutes=15)
+        assert await self._last_on_passed(restored, later, today_prices) == now
+
+    async def test_later_activity_wins_over_restart(self, make_coord, now, today_prices):
+        """Once the device has run after the restart, that time counts."""
+        coord = make_coord(
+            self.OPTIONS,
+            {
+                "last_on_time": (now - timedelta(hours=1)).isoformat(),
+                "window_restart_time": (now - timedelta(hours=5)).isoformat(),
+            },
+        )
+        assert await self._last_on_passed(coord, now, today_prices) == now - timedelta(hours=1)
+
+    async def test_rejected_for_lowest_price(self, make_coord):
+        """Lowest Price has no rolling window, so the action fails clearly."""
+        from homeassistant.exceptions import ServiceValidationError
+
+        coord = make_coord({"strategy": "lowest_price"})
+        with pytest.raises(ServiceValidationError, match="Minimum Runtime"):
+            await coord.async_restart_rolling_window()
+
+
+async def test_no_emergency_while_home_assistant_is_starting(now):
+    """A template sensor gets its prices last, so missing prices during startup
+    must not turn the appliance on. Once started, emergency mode applies."""
+    from homeassistant.core import CoreState
+    from homeassistant.helpers.update_coordinator import UpdateFailed
+
+    from custom_components.power_saver.coordinator import PowerSaverCoordinator
+
+    entry = MagicMock()
+    entry.entry_id = "test_starting"
+    entry.data = {"nordpool_sensor": "sensor.price", "nordpool_type": "hacs"}
+    entry.options = {"strategy": "lowest_price", "hours_per_period": 2.0}
+    hass = MagicMock()
+    with patch("custom_components.power_saver.coordinator.Store"):
+        coord = PowerSaverCoordinator(hass, entry)
+    coord._state_loaded = True
+    coord._control_entities = AsyncMock()
+
+    with patch(
+        "custom_components.power_saver.coordinator.async_get_prices",
+        AsyncMock(return_value=([], [])),
+    ), patch("custom_components.power_saver.coordinator.dt_util.now", return_value=now):
+        hass.state = CoreState.starting
+        with pytest.raises(UpdateFailed):
+            await coord._async_update_data()
+        coord._control_entities.assert_not_awaited()
+
+        hass.state = CoreState.running
+        assert (await coord._async_update_data()).emergency_mode is True
+
+
+@pytest.mark.parametrize(
+    ("force", "state"), [("force_on", "forced_on"), ("force_off", "forced_off")]
+)
+async def test_force_override_applies_from_first_refresh(now, today_prices, force, state):
+    """Always on/off is loaded before the first refresh after a reload, since the
+    switches restore too late to stop a command against the override."""
+    from custom_components.power_saver.coordinator import PowerSaverCoordinator
+
+    entry = MagicMock()
+    entry.entry_id = "test_force"
+    entry.data = {"nordpool_sensor": "sensor.price", "nordpool_type": "hacs"}
+    entry.options = {"strategy": "lowest_price", "hours_per_period": 2.0}
+
+    def _make(stored):
+        with patch("custom_components.power_saver.coordinator.Store") as store:
+            store.return_value.async_load = AsyncMock(return_value=stored)
+            store.return_value.async_save = AsyncMock()
+            coord = PowerSaverCoordinator(MagicMock(), entry)
+        coord._control_entities = AsyncMock()
+        coord.async_request_refresh = AsyncMock()
+        return coord
+
+    before = _make(None)
+    await before._async_save_state()
+    # Not known yet: saving it would hide the switches' own state on upgrade
+    assert force not in before._store.async_save.await_args.args[0]
+    await getattr(before, f"async_set_{force}")(True)
+    after = _make(before._store.async_save.await_args.args[0])
+
+    with patch(
+        "custom_components.power_saver.coordinator.async_get_prices",
+        AsyncMock(return_value=(today_prices, [])),
+    ), patch("custom_components.power_saver.coordinator.dt_util.now", return_value=now):
+        data = await after._async_update_data()
+
+    assert data.current_state == state
+    # Sent by the coordinator, so it also works if the switch is disabled
+    after._control_entities.assert_awaited_once_with(state)
+
+
+async def test_window_restart_wins_in_repeated_dst_hour(now, today_prices):
+    """Times in the repeated autumn hour are compared by instant, not by clock,
+    and passed in UTC so a deadline is the same before and after a restart."""
+    from zoneinfo import ZoneInfo
+
+    from custom_components.power_saver import scheduler as ps_scheduler
+    from custom_components.power_saver.coordinator import PowerSaverCoordinator
+
+    tz = ZoneInfo("Europe/Stockholm")
+    entry = MagicMock()
+    entry.entry_id = "test_dst"
+    entry.data = {"nordpool_sensor": "sensor.price", "nordpool_type": "hacs"}
+    entry.options = {"strategy": "minimum_runtime"}
+    with patch("custom_components.power_saver.coordinator.Store"):
+        coord = PowerSaverCoordinator(MagicMock(), entry)
+    coord._state_loaded = True
+    coord._control_entities = AsyncMock()
+    coord._async_save_state = AsyncMock()
+    coord._last_on_time = datetime(2026, 10, 25, 2, 50, tzinfo=tz)
+    coord._window_restart_time = datetime(2026, 10, 25, 2, 10, tzinfo=tz, fold=1)
+
+    with patch(
+        "custom_components.power_saver.coordinator.async_get_prices",
+        AsyncMock(return_value=(today_prices, [])),
+    ), patch(
+        "custom_components.power_saver.coordinator.dt_util.now", return_value=now,
+    ), patch.object(
+        ps_scheduler, "build_schedule", wraps=ps_scheduler.build_schedule,
+    ) as spy:
+        await coord._async_update_data()
+
+    passed = spy.call_args.kwargs["last_on_time"]
+    assert passed.isoformat() == "2026-10-25T01:10:00+00:00"
+
+
+def _make_mr_coordinator(**options):
+    """A Minimum Runtime coordinator with its storage and entities stubbed."""
+    from custom_components.power_saver.coordinator import PowerSaverCoordinator
+
+    entry = MagicMock()
+    entry.entry_id = "test_mr"
+    entry.data = {"nordpool_sensor": "sensor.price", "nordpool_type": "hacs"}
+    entry.options = {"strategy": "minimum_runtime", "min_hours_on": 2.0, **options}
+    with patch("custom_components.power_saver.coordinator.Store"):
+        coord = PowerSaverCoordinator(MagicMock(), entry)
+    coord._state_loaded = True
+    coord._control_entities = AsyncMock()
+    coord._async_save_state = AsyncMock()
+    coord.async_request_refresh = AsyncMock()
+    return coord
+
+
+async def _update(coord, now, prices):
+    """Refresh the coordinator at a given time with the given prices today."""
+    with patch(
+        "custom_components.power_saver.coordinator.async_get_prices",
+        AsyncMock(return_value=(prices, [])),
+    ), patch("custom_components.power_saver.coordinator.dt_util.now", return_value=now):
+        return await coord._async_update_data()
+
+
+async def test_action_during_price_outage_keeps_schedule(now, today_prices):
+    """Without prices the old schedule stays in use instead of emergency mode,
+    and the action takes effect once prices are back."""
+    coord = _make_mr_coordinator()
+    coord._last_on_time = now  # not overdue
+    before = await _update(coord, now, today_prices)
+
+    with patch("custom_components.power_saver.coordinator.dt_util.now", return_value=now):
+        await coord.async_restart_rolling_window()
+    during = await _update(coord, now, [])
+    assert during.emergency_mode is False
+    assert during.schedule is before.schedule
+
+    after = await _update(coord, now, today_prices)
+    assert after.schedule is not before.schedule
+
+
+@pytest.mark.parametrize(
+    ("force", "overdue", "counts"),
+    [
+        ("_force_off", True, False),  # scheduled, but never ran
+        ("_force_on", False, True),  # ran outside the schedule
+    ],
+)
+async def test_last_on_time_follows_override(now, today_prices, force, overdue, counts):
+    """The time since the device last ran is based on whether it really ran."""
+    coord = _make_mr_coordinator()
+    start = now - timedelta(hours=100 if overdue else 1)
+    coord._last_on_time = start
+    setattr(coord, force, True)
+
+    await _update(coord, now, today_prices)
+
+    slot = scheduler.find_current_slot(coord._locked_schedule, now)
+    assert (slot["status"] == "active") is overdue
+    assert coord.last_on_time == (now if counts else start)

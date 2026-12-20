@@ -260,6 +260,16 @@
           "description": "Power Saver-enheten att konfigurera."
         }
       }
+    },
+    "restart_rolling_window": {
+      "name": "Starta om rullande fönster",
+      "description": "Börja om det rullande fönstret från och med nu (endast Minsta körtid), som om enheten precis hade varit aktiv. Tid den varit avstängd innan dess räknas inte längre, så den behöver inte köras direkt. Användbart när enheten inte har varit tillgänglig, till exempel en elbil som precis kopplats in. Schemat beräknas om direkt.",
+      "fields": {
+        "device_id": {
+          "name": "Enhet",
+          "description": "Power Saver-enheten att konfigurera."
+        }
+      }
     }
   }
 }

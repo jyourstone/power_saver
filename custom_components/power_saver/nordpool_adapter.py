@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import math
 from datetime import date, datetime, timedelta
+from typing import Any
 
 import aiohttp
 
@@ -100,6 +102,29 @@ def _get_friendly_name(hass: HomeAssistant, entity_id: str) -> str:
     return entity_id
 
 
+def _is_price(value: Any) -> bool:
+    """Whether value is a usable price (HACS Nord Pool uses inf for missing)."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def _has_nordpool_format(prices: Any) -> bool:
+    """Whether a raw_today value is a list of {"start", "value", ...} entries.
+
+    start needs a UTC offset, or it would be read in the system's time zone.
+    """
+    try:
+        start, value = prices[0]["start"], prices[0]["value"]
+        if not isinstance(start, datetime):
+            start = datetime.fromisoformat(start)
+    except (IndexError, KeyError, TypeError, ValueError):
+        return False
+    return start.tzinfo is not None and _is_price(value)
+
+
 def find_all_nordpool_sensors(
     hass: HomeAssistant,
 ) -> list[tuple[str, str, str]]:
@@ -115,16 +140,21 @@ def find_all_nordpool_sensors(
     found: list[tuple[str, str, str]] = []
     seen_entity_ids: set[str] = set()
 
-    # Check for HACS Nord Pool: nordpool platform sensor with raw_today attribute
-    for entity_entry in registry.entities.values():
-        if entity_entry.domain != "sensor" or entity_entry.platform != "nordpool":
+    # Check for HACS Nord Pool, and sensors from other platforms with prices in
+    # the same format (e.g. a template sensor that adds taxes and fees). Goes
+    # by state, since template sensors without a unique_id aren't registered.
+    for state in hass.states.async_all("sensor"):
+        raw_today = state.attributes.get("raw_today")
+        if raw_today is None:
             continue
-        state = hass.states.get(entity_entry.entity_id)
-        if state is not None and state.attributes.get("raw_today") is not None:
-            label = _get_friendly_name(hass, entity_entry.entity_id)
-            _LOGGER.debug("Found HACS Nord Pool sensor: %s", entity_entry.entity_id)
-            found.append((entity_entry.entity_id, NORDPOOL_TYPE_HACS, label))
-            seen_entity_ids.add(entity_entry.entity_id)
+        entity_entry = registry.async_get(state.entity_id)
+        is_nordpool = entity_entry is not None and entity_entry.platform == "nordpool"
+        if not is_nordpool and not _has_nordpool_format(raw_today):
+            continue
+        _LOGGER.debug("Found HACS-compatible Nord Pool sensor: %s", state.entity_id)
+        label = _get_friendly_name(hass, state.entity_id)
+        found.append((state.entity_id, NORDPOOL_TYPE_HACS, label))
+        seen_entity_ids.add(state.entity_id)
 
     # Check for native Nord Pool: all config entries with domain "nordpool"
     # Native unique_id format: "{area}-{key}" — only include "current_price" sensors
@@ -200,9 +230,15 @@ def _get_hacs_prices(
     if state is None:
         return [], []
 
-    raw_today = state.attributes.get("raw_today") or []
-    raw_tomorrow = state.attributes.get("raw_tomorrow") or []
-    return raw_today, raw_tomorrow
+    def _read(key: str) -> list[dict]:
+        # Skip entries without a price, e.g. before tomorrow's are published
+        return [
+            slot
+            for slot in state.attributes.get(key) or []
+            if isinstance(slot, dict) and _is_price(slot.get("value"))
+        ]
+
+    return _read("raw_today"), _read("raw_tomorrow")
 
 
 async def _async_get_native_prices(

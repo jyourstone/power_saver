@@ -9,7 +9,14 @@ import json
 import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    CoreState,
+    Event,
+    HomeAssistant,
+    callback,
+)
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
     async_call_later,
@@ -133,6 +140,10 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         self._hours_override: float | None = None
         self._exclude_from_override: str | None = None
         self._exclude_until_override: str | None = None
+        self._window_restart_time: datetime | None = None
+        # Whether Always on/off has been loaded or set. Stores from before v3.4
+        # don't have it, so the switches restore it once from their own state.
+        self.force_state_known: bool = False
 
     @property
     def last_on_time(self) -> datetime | None:
@@ -169,7 +180,7 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
     async def async_set_hours_override(self, hours: float) -> None:
         """Set a runtime hours override, replacing the config entry value."""
         self._hours_override = hours
-        self._locked_schedule = None  # Force schedule recomputation
+        self._options_fingerprint = None  # Force schedule recomputation
         _LOGGER.info("Schedule hours override set to %s", hours)
         await self._async_save_state()
         await self.async_request_refresh()
@@ -177,7 +188,7 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
     async def async_clear_hours_override(self) -> None:
         """Clear the runtime hours override, reverting to config entry value."""
         self._hours_override = None
-        self._locked_schedule = None  # Force schedule recomputation
+        self._options_fingerprint = None  # Force schedule recomputation
         _LOGGER.info("Schedule hours override cleared")
         await self._async_save_state()
         await self.async_request_refresh()
@@ -188,7 +199,7 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         """Set a runtime exclude times override, replacing config entry values."""
         self._exclude_from_override = exclude_from
         self._exclude_until_override = exclude_until
-        self._locked_schedule = None  # Force schedule recomputation
+        self._options_fingerprint = None  # Force schedule recomputation
         _LOGGER.info(
             "Exclude times override set to %s - %s",
             exclude_from,
@@ -201,8 +212,25 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         """Clear the runtime exclude times override, reverting to config values."""
         self._exclude_from_override = None
         self._exclude_until_override = None
-        self._locked_schedule = None  # Force schedule recomputation
+        self._options_fingerprint = None  # Force schedule recomputation
         _LOGGER.info("Exclude times override cleared")
+        await self._async_save_state()
+        await self.async_request_refresh()
+
+    async def async_restart_rolling_window(self) -> None:
+        """Start the Minimum Runtime rolling window over from now.
+
+        last_on_time is left alone, so the Last Active sensor stays correct.
+        """
+        strategy = self.config_entry.options.get(CONF_STRATEGY, DEFAULT_STRATEGY)
+        if strategy != STRATEGY_MINIMUM_RUNTIME:
+            raise ServiceValidationError(
+                "Restarting the rolling window only works with the "
+                "Minimum Runtime strategy"
+            )
+        self._window_restart_time = dt_util.now()
+        self._options_fingerprint = None  # Force schedule recomputation
+        _LOGGER.info("Rolling window restarted")
         await self._async_save_state()
         await self.async_request_refresh()
 
@@ -211,11 +239,14 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         if self._force_on and not active:
             self._cancel_control_verify()  # Stop retrying the cleared override
         self._force_on = active
+        self.force_state_known = True
         if active:
             self._force_off = False
-            await self._control_entities(STATE_ACTIVE)
+            await self._control_entities(STATE_FORCED_ON)
+            self._previous_state = STATE_FORCED_ON
         else:
             self._previous_state = None  # Force re-evaluation on next update
+        await self._async_save_state()
         await self.async_request_refresh()
 
     async def async_set_force_off(self, active: bool) -> None:
@@ -223,11 +254,14 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         if self._force_off and not active:
             self._cancel_control_verify()  # Stop retrying the cleared override
         self._force_off = active
+        self.force_state_known = True
         if active:
             self._force_on = False
-            await self._control_entities(STATE_STANDBY)
+            await self._control_entities(STATE_FORCED_OFF)
+            self._previous_state = STATE_FORCED_OFF
         else:
             self._previous_state = None  # Force re-evaluation on next update
+        await self._async_save_state()
         await self.async_request_refresh()
 
     async def _async_setup(self) -> None:
@@ -523,6 +557,15 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
                     self._locked_schedule, now, strategy, period_from, period_to, []
                 )
 
+        # While Home Assistant is starting, the sensor may just not have its
+        # prices yet (template sensors get theirs last). That isn't an emergency:
+        # setup is retried once Home Assistant has started.
+        if not raw_today and self.hass.state in (
+            CoreState.not_running,
+            CoreState.starting,
+        ):
+            raise UpdateFailed("No prices yet, waiting for Home Assistant to start")
+
         # Emergency mode: no price data at all
         if not raw_today and not raw_tomorrow:
             _LOGGER.error(
@@ -586,7 +629,15 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
                 min_off_hours=min_off_hours,
                 # Max Off Time specific
                 max_hours_off=max_hours_off,
-                last_on_time=self._last_on_time,
+                # In UTC, so hours added to it are real hours across DST changes
+                last_on_time=max(
+                    (
+                        dt_util.as_utc(t)
+                        for t in (self._last_on_time, self._window_restart_time)
+                        if t is not None
+                    ),
+                    default=None,
+                ),
                 # Shared
                 always_cheap=always_cheap,
                 always_expensive=always_expensive,
@@ -643,18 +694,6 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         min_price = round(min(today_prices), 3) if today_prices else None
         max_price = round(max(today_prices), 3) if today_prices else None
 
-        # Update last_on_time for Minimum Runtime strategy
-        if strategy == STRATEGY_MINIMUM_RUNTIME and current_state == STATE_ACTIVE:
-            self._last_on_time = now
-
-        # Save last_on_time on active→non-active transitions
-        if (
-            strategy == STRATEGY_MINIMUM_RUNTIME
-            and self._previous_state == STATE_ACTIVE
-            and current_state != STATE_ACTIVE
-        ):
-            await self._async_save_state()
-
         # Compute active hours in period
         active_slots = sum(1 for s in schedule if s.get("status") == STATE_ACTIVE)
         if strategy == STRATEGY_MINIMUM_RUNTIME:
@@ -667,15 +706,21 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
         # Force on/off mode: bypass schedule
         if self._force_on:
             current_state = STATE_FORCED_ON
-            self._previous_state = STATE_FORCED_ON
         elif self._force_off:
             current_state = STATE_FORCED_OFF
-            self._previous_state = STATE_FORCED_OFF
-        else:
-            # Control entities on state change
-            if current_state != self._previous_state:
-                await self._control_entities(current_state)
-                self._previous_state = current_state
+
+        # Track when the device last ran, for the Minimum Runtime strategy
+        if strategy == STRATEGY_MINIMUM_RUNTIME:
+            running_states = (STATE_ACTIVE, STATE_FORCED_ON)
+            if current_state in running_states:
+                self._last_on_time = now
+            elif self._previous_state in running_states:
+                await self._async_save_state()
+
+        # Control entities on state change
+        if current_state != self._previous_state:
+            await self._control_entities(current_state)
+            self._previous_state = current_state
 
         return PowerSaverData(
             schedule=schedule,
@@ -828,6 +873,14 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
                     )
                 except (ValueError, TypeError):
                     self._last_on_time = None
+            # The switches restore after the first refresh, which must not
+            # control the entities against an active override.
+            self.force_state_known = "force_on" in data
+            self._force_on = data.get("force_on") is True
+            self._force_off = data.get("force_off") is True
+            self._window_restart_time = dt_util.parse_datetime(
+                data.get("window_restart_time") or ""
+            )
             hours_override = data.get("hours_override")
             if hours_override is not None:
                 if isinstance(hours_override, (int, float)) and 0 <= hours_override <= 24:
@@ -874,6 +927,16 @@ class PowerSaverCoordinator(DataUpdateCoordinator[PowerSaverData]):
                         self._last_on_time.isoformat()
                         if self._last_on_time
                         else None
+                    ),
+                    "window_restart_time": (
+                        self._window_restart_time.isoformat()
+                        if self._window_restart_time
+                        else None
+                    ),
+                    **(
+                        {"force_on": self._force_on, "force_off": self._force_off}
+                        if self.force_state_known
+                        else {}
                     ),
                     "hours_override": self._hours_override,
                     "exclude_from_override": getattr(

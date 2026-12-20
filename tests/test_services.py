@@ -43,13 +43,15 @@ async def test_async_set_hours_override():
         coordinator._store = MagicMock()
         coordinator._store.async_save = AsyncMock()
         coordinator._last_on_time = None
+        coordinator._window_restart_time = None
+        coordinator.force_state_known = False
         coordinator.async_request_refresh = AsyncMock()
         coordinator.logger = MagicMock()
 
         await coordinator.async_set_hours_override(18.0)
 
         assert coordinator._hours_override == 18.0
-        assert coordinator._locked_schedule is None  # Schedule invalidated
+        assert coordinator._options_fingerprint is None  # Schedule recomputed
         coordinator.async_request_refresh.assert_awaited_once()
         coordinator._store.async_save.assert_awaited_once()
         # Verify saved data includes the override
@@ -75,13 +77,15 @@ async def test_async_clear_hours_override():
         coordinator._store = MagicMock()
         coordinator._store.async_save = AsyncMock()
         coordinator._last_on_time = None
+        coordinator._window_restart_time = None
+        coordinator.force_state_known = False
         coordinator.async_request_refresh = AsyncMock()
         coordinator.logger = MagicMock()
 
         await coordinator.async_clear_hours_override()
 
         assert coordinator._hours_override is None
-        assert coordinator._locked_schedule is None  # Schedule invalidated
+        assert coordinator._options_fingerprint is None  # Schedule recomputed
         coordinator.async_request_refresh.assert_awaited_once()
         saved_data = coordinator._store.async_save.call_args[0][0]
         assert saved_data["hours_override"] is None
@@ -130,6 +134,8 @@ async def test_hours_override_restored_from_storage():
         coordinator.config_entry = entry
         coordinator._hours_override = None
         coordinator._last_on_time = None
+        coordinator._window_restart_time = None
+        coordinator.force_state_known = False
         coordinator._store = MagicMock()
         coordinator._store.async_load = AsyncMock(
             return_value={"last_on_time": None, "hours_override": 12.5}
@@ -156,6 +162,8 @@ async def test_hours_override_not_restored_when_absent():
         coordinator.config_entry = entry
         coordinator._hours_override = None
         coordinator._last_on_time = None
+        coordinator._window_restart_time = None
+        coordinator.force_state_known = False
         coordinator._store = MagicMock()
         coordinator._store.async_load = AsyncMock(
             return_value={"last_on_time": None}
@@ -219,6 +227,8 @@ async def test_async_set_exclude_times_override():
         coordinator._store = MagicMock()
         coordinator._store.async_save = AsyncMock()
         coordinator._last_on_time = None
+        coordinator._window_restart_time = None
+        coordinator.force_state_known = False
         coordinator.async_request_refresh = AsyncMock()
         coordinator.logger = MagicMock()
 
@@ -226,7 +236,7 @@ async def test_async_set_exclude_times_override():
 
         assert coordinator._exclude_from_override == "22:00"
         assert coordinator._exclude_until_override == "06:00"
-        assert coordinator._locked_schedule is None
+        assert coordinator._options_fingerprint is None  # Schedule recomputed
         coordinator.async_request_refresh.assert_awaited_once()
         coordinator._store.async_save.assert_awaited_once()
         saved_data = coordinator._store.async_save.call_args[0][0]
@@ -254,6 +264,8 @@ async def test_async_clear_exclude_times_override():
         coordinator._store = MagicMock()
         coordinator._store.async_save = AsyncMock()
         coordinator._last_on_time = None
+        coordinator._window_restart_time = None
+        coordinator.force_state_known = False
         coordinator.async_request_refresh = AsyncMock()
         coordinator.logger = MagicMock()
 
@@ -261,7 +273,7 @@ async def test_async_clear_exclude_times_override():
 
         assert coordinator._exclude_from_override is None
         assert coordinator._exclude_until_override is None
-        assert coordinator._locked_schedule is None
+        assert coordinator._options_fingerprint is None  # Schedule recomputed
         coordinator.async_request_refresh.assert_awaited_once()
         saved_data = coordinator._store.async_save.call_args[0][0]
         assert saved_data["exclude_from_override"] is None
@@ -317,6 +329,8 @@ async def test_exclude_times_override_restored_from_storage():
         coordinator._exclude_from_override = None
         coordinator._exclude_until_override = None
         coordinator._last_on_time = None
+        coordinator._window_restart_time = None
+        coordinator.force_state_known = False
         coordinator._store = MagicMock()
         coordinator._store.async_load = AsyncMock(
             return_value={
@@ -352,6 +366,8 @@ async def test_exclude_times_override_not_restored_when_absent():
         coordinator._exclude_from_override = None
         coordinator._exclude_until_override = None
         coordinator._last_on_time = None
+        coordinator._window_restart_time = None
+        coordinator.force_state_known = False
         coordinator._store = MagicMock()
         coordinator._store.async_load = AsyncMock(
             return_value={"last_on_time": None}
@@ -380,6 +396,8 @@ async def test_invalid_exclude_times_override_not_restored():
         coordinator._exclude_from_override = None
         coordinator._exclude_until_override = None
         coordinator._last_on_time = None
+        coordinator._window_restart_time = None
+        coordinator.force_state_known = False
         coordinator._store = MagicMock()
         coordinator._store.async_load = AsyncMock(
             return_value={

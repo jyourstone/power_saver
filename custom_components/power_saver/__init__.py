@@ -26,6 +26,7 @@ from .const import (
     DOMAIN,
     SERVICE_CLEAR_EXCLUDE_TIMES_OVERRIDE,
     SERVICE_CLEAR_SCHEDULE_HOURS_OVERRIDE,
+    SERVICE_RESTART_ROLLING_WINDOW,
     SERVICE_SET_EXCLUDE_TIMES,
     SERVICE_SET_SCHEDULE_HOURS,
     validate_time_format,
@@ -156,6 +157,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             ) from err
         await coord.async_clear_exclude_times_override()
 
+    async def handle_restart_rolling_window(call: ServiceCall) -> None:
+        """Handle the restart_rolling_window service call."""
+        device_id = call.data[ATTR_DEVICE_ID]
+        try:
+            coord = _find_coordinator(hass, device_id)
+        except ValueError as err:
+            raise HomeAssistantError(
+                f"Device {device_id} not found or not a Power Saver device"
+            ) from err
+        await coord.async_restart_rolling_window()
+
     # Register services once (on first entry setup).
     if not hass.services.has_service(DOMAIN, SERVICE_SET_SCHEDULE_HOURS):
         hass.services.async_register(
@@ -185,6 +197,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             handle_clear_exclude_times_override,
             schema=SERVICE_CLEAR_OVERRIDE_SCHEMA,
         )
+    if not hass.services.has_service(DOMAIN, SERVICE_RESTART_ROLLING_WINDOW):
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_RESTART_ROLLING_WINDOW,
+            handle_restart_rolling_window,
+            schema=SERVICE_CLEAR_OVERRIDE_SCHEMA,
+        )
 
     return True
 
@@ -209,5 +228,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.services.async_remove(DOMAIN, SERVICE_CLEAR_SCHEDULE_HOURS_OVERRIDE)
         hass.services.async_remove(DOMAIN, SERVICE_SET_EXCLUDE_TIMES)
         hass.services.async_remove(DOMAIN, SERVICE_CLEAR_EXCLUDE_TIMES_OVERRIDE)
+        hass.services.async_remove(DOMAIN, SERVICE_RESTART_ROLLING_WINDOW)
 
     return unload_ok

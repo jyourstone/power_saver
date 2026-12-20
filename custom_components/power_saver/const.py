@@ -76,6 +76,7 @@ SERVICE_SET_SCHEDULE_HOURS = "set_schedule_hours"
 SERVICE_CLEAR_SCHEDULE_HOURS_OVERRIDE = "clear_schedule_hours_override"
 SERVICE_SET_EXCLUDE_TIMES = "set_exclude_times"
 SERVICE_CLEAR_EXCLUDE_TIMES_OVERRIDE = "clear_exclude_times_override"
+SERVICE_RESTART_ROLLING_WINDOW = "restart_rolling_window"
 
 # Service / attribute keys
 ATTR_HOURS = "hours"

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from helpers import make_config_entry
 
 from custom_components.power_saver.switch import ForceOnSwitch, ForceOffSwitch
@@ -92,6 +94,7 @@ async def test_force_on_switch_restore_on():
     """Test that force on state is restored to ON on startup."""
     coordinator = MagicMock()
     coordinator.force_on_active = False
+    coordinator.force_state_known = False  # upgrade from before v3.4
     coordinator.async_set_force_on = AsyncMock()
     switch = ForceOnSwitch(coordinator, make_config_entry())
 
@@ -108,6 +111,7 @@ async def test_force_on_switch_restore_off():
     """Test that force on state OFF does not call async_set_force_on."""
     coordinator = MagicMock()
     coordinator.force_on_active = False
+    coordinator.force_state_known = False  # upgrade from before v3.4
     coordinator.async_set_force_on = AsyncMock()
     switch = ForceOnSwitch(coordinator, make_config_entry())
 
@@ -124,6 +128,7 @@ async def test_force_on_switch_restore_no_previous_state():
     """Test that no previous state does not call async_set_force_on."""
     coordinator = MagicMock()
     coordinator.force_on_active = False
+    coordinator.force_state_known = False  # upgrade from before v3.4
     coordinator.async_set_force_on = AsyncMock()
     switch = ForceOnSwitch(coordinator, make_config_entry())
 
@@ -216,6 +221,7 @@ async def test_force_off_switch_restore_on():
     """Test that force off state is restored to ON on startup."""
     coordinator = MagicMock()
     coordinator.force_off_active = False
+    coordinator.force_state_known = False  # upgrade from before v3.4
     coordinator.async_set_force_off = AsyncMock()
     switch = ForceOffSwitch(coordinator, make_config_entry())
 
@@ -232,6 +238,7 @@ async def test_force_off_switch_restore_off():
     """Test that force off state OFF does not call async_set_force_off."""
     coordinator = MagicMock()
     coordinator.force_off_active = False
+    coordinator.force_state_known = False  # upgrade from before v3.4
     coordinator.async_set_force_off = AsyncMock()
     switch = ForceOffSwitch(coordinator, make_config_entry())
 
@@ -248,6 +255,7 @@ async def test_force_off_switch_restore_no_previous_state():
     """Test that no previous state does not call async_set_force_off."""
     coordinator = MagicMock()
     coordinator.force_off_active = False
+    coordinator.force_state_known = False  # upgrade from before v3.4
     coordinator.async_set_force_off = AsyncMock()
     switch = ForceOffSwitch(coordinator, make_config_entry())
 
@@ -255,3 +263,22 @@ async def test_force_off_switch_restore_no_previous_state():
         await switch.async_added_to_hass()
 
     coordinator.async_set_force_off.assert_not_awaited()
+
+
+@pytest.mark.parametrize("switch_class", [ForceOnSwitch, ForceOffSwitch])
+@pytest.mark.parametrize("stored", [True, False])
+async def test_force_switch_prefers_stored_state(switch_class, stored):
+    """The switch's own last state can be stale after a crash, so it isn't used
+    when the coordinator has loaded the override."""
+    coordinator = MagicMock()
+    coordinator.force_state_known = True
+    coordinator.force_on_active = coordinator.force_off_active = stored
+    coordinator.async_set_force_on = coordinator.async_set_force_off = AsyncMock()
+    switch = switch_class(coordinator, make_config_entry())
+
+    stale = MagicMock(state="off" if stored else "on")
+    with patch.object(switch, "async_get_last_state", return_value=stale):
+        await switch.async_added_to_hass()
+
+    coordinator.async_set_force_on.assert_not_awaited()
+    assert switch.is_on is stored
